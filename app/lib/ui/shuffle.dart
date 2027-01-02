@@ -202,22 +202,46 @@ class _DeckState extends State<Deck> with SingleTickerProviderStateMixin {
 
   void _shuffle() => _play((t) {
         final at = t % Riffle.turn;
-        // With the deck squared: the cards are never caught in the air.
-        if (widget.five != null && at >= Riffle.squared && at < Riffle.cut) {
-          _gather();
+        // With the deck squared, or at rest in two hands: the cards are never caught in the air.
+        if (widget.five != null && (at >= Riffle.squared && at < Riffle.parted || t >= Riffle.turn && at < 120)) {
+          _gather(at);
           return true;
         }
         _riffle = at;
         _left = _handAt(at, left: true);
         _right = _handAt(at);
+        for (var i = 0; i < _count; i++) {
+          _cards[i] = _passed(i, at);
+        }
         return true;
       });
 
-  void _gather() {
+  /// Card [i] after the deck is squared: the left hand takes it all, and the upper half flies over to the right
+  /// one, each card with its film to be seen. Those of the chosen stay: no one is to know them yet.
+  static _Pose _passed(int i, double t) {
+    const n = _count ~/ 2;
+    final half = Riffle.half(t), turn = Riffle.tilt(t);
+    final left = _Pose(800 - half, 540, turn: -turn), right = _Pose(800 + half, 540, turn: turn);
+    if (i >= n) {
+      // The half that stays settles to where the next turn begins.
+      final up = 6.4 * Riffle.flight(t, 3);
+      return _pack(left.at(x: left.x + up, y: 540 - up), i - n);
+    }
+    final j = n - 1 - i, k = Riffle.flight(t, j);
+    final from = _pack(left, i + n), to = _pack(right, j + n ~/ 2);
+    if (k <= 0) return from;
+    if (k >= 1) return to;
+    // Thrown, it goes along at one speed, up and down as gravity has it, and turns over twice.
+    final p = _Pose.mix(from, to, k);
+    double over(double a) => 180 * Curves.easeInOut.transform(((k - a) / .34).clamp(0.0, 1.0));
+    return p.at(y: p.y - 600 * k * (1 - k), turn: p.turn + sin(pi * k) * 9, flip: 180 + over(0) + over(.66), z: 40.0 + j);
+  }
+
+  void _gather(double at) {
     final low = widget.deals ? 180.0 : 0.0;
     _riffle = null;
     for (var i = 0; i < _count; i++) {
-      _cards[i] = _pack(const _Pose(800, 540), i);
+      _cards[i] = at < 120 ? _parted(i) : _pack(const _Pose(800, 540), i);
     }
     _glide([for (var i = 0; i < _count; i++) _pack(_Pose(800, 540 + low), i)], _leftPile.at(y: _leftPile.y + low),
         _rightPile.at(y: _rightPile.y + low), 480, _deal);
@@ -305,7 +329,7 @@ class _DeckState extends State<Deck> with SingleTickerProviderStateMixin {
               delegate: _Mover(this),
               children: [
                 for (var i = 0; i < _count; i++) ...[
-                  if (_face(i) case final m?) PosterFace(m, key: ValueKey('$i ${m.url}')) else const _Back(),
+                  if (_face(i) case final m?) PosterFace(m, key: ValueKey('$i ${m.url}')) else _Front(i),
                   const _Back(),
                 ],
                 CustomPaint(painter: _HandsPainter(this, front: false)),
@@ -331,7 +355,7 @@ class _Mover extends FlowDelegate {
     // Three fingers are behind the cards, the first one and the thumb before them: so a hand holds.
     const behind = _DeckState._count * 2;
     context.paintChild(behind);
-    if (deck._riffle != null) {
+    if ((deck._riffle ?? Riffle.parted) < Riffle.parted) {
       context
         ..paintChild(behind + 1)
         ..paintChild(behind + 2);
@@ -358,6 +382,30 @@ class _Mover extends FlowDelegate {
 
   @override
   bool shouldRepaint(_Mover old) => old.deck != deck;
+}
+
+/// The front of a card for someone who has watched nothing yet.
+class _Front extends StatelessWidget {
+  const _Front(this.n);
+  final int n;
+  static const _signs = [
+    Icons.movie_outlined, Icons.star_rounded, Icons.local_movies_outlined, Icons.favorite_rounded, //
+    Icons.theaters_rounded, Icons.videocam_outlined, Icons.live_tv_rounded, Icons.play_arrow_rounded,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final color = n.isEven ? Deck.orange : K.slate, sign = _signs[n % _signs.length];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+          color: K.screen, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0x55000000))),
+      child: Stack(alignment: Alignment.center, children: [
+        Icon(sign, size: 130, color: color),
+        Positioned(left: 14, top: 14, child: Icon(sign, size: 34, color: color)),
+        Positioned(right: 14, bottom: 14, child: RotatedBox(quarterTurns: 2, child: Icon(sign, size: 34, color: color))),
+      ]),
+    );
+  }
 }
 
 /// The back of a card: Kinolet's "K" on dark stripes.
@@ -417,10 +465,11 @@ class _BackPainter extends CustomPainter {
 
 /// One turn of the shuffle, as people do it: the first fingers bend the near corners of two packets up
 /// and let the cards go one by one, left and right in turn, and each falls faster and faster; the woven halves are pushed
-/// together and arched, the arch runs down from its lowest card; the deck is squared, and cut again.
+/// together and arched, the arch runs down from its lowest card; the deck is squared, and half of it
+/// flies over to the other hand, card by card.
 /// Everything follows from the time alone: gravity, a bounce that dies away, cards that slip as they land.
 class Riffle {
-  static const turn = 3700.0, squared = 2800.0, cut = 3100.0;
+  static const turn = 5250.0, squared = 2800.0, parted = 3050.0;
   static const _bent = 450.0, _pushed = 1500.0, _arched = 1700.0, _runs = 1960.0, _together = 2420.0;
 
   /// In each packet.
@@ -432,19 +481,23 @@ class Riffle {
 
   /// From the middle of the deck to that of a packet.
   static double half(double t) =>
-      160 - 62 * _ease(t, 0, _bent) - 32 * _ease(t, _pushed, _arched) - 66 * _ease(t, _together, squared - 40) + 160 * _ease(t, cut, turn);
+      160 - 62 * _ease(t, 0, _bent) - 32 * _ease(t, _pushed, _arched) - 66 * _ease(t, _together, squared - 40) +
+      265 * _ease(t, parted, parted + 400) - 105 * _ease(t, turn - 420, turn);
+
+  /// How far card [n] of those that fly from the left hand to the right one is, 0 to 1.
+  static double flight(double t, int n) => _part(t, parted + 330 + n * 130, parted + 330 + n * 130 + 520);
 
   /// The packets meet with their near corners, in degrees.
   static double tilt(double t) => 6 * min(1, half(t) / 98);
 
   /// What is left of a height [ms] after it was let go: it falls faster and faster, lands after [whole] and
   /// bounces twice, lower each time.
-  static double fall(double ms, [double whole = 118]) {
+  static double fall(double ms, [double whole = 130]) {
     final x = ms / whole;
     if (x <= 0) return 1;
     if (x < 1) return 1 - x * x;
-    if (x < 1.9) return .14 * sin(pi * (x - 1) / .9);
-    return x < 2.5 ? .04 * sin(pi * (x - 1.9) / .6) : 0;
+    if (x < 1.9) return .05 * sin(pi * (x - 1) / .9);
+    return x < 2.5 ? .015 * sin(pi * (x - 1.9) / .6) : 0;
   }
 
   /// A spring struck [ms] ago: it swings, less and less.
@@ -471,13 +524,13 @@ class Riffle {
 
   /// How high the inner edge of that card is. Bent further than it is held, it comes back a little.
   static double lift(double t, int k, bool right) {
-    final up = Curves.easeOutBack.transform(_part(t, 120, _bent)) * (70 + k * 6.5);
+    final up = Curves.easeOutBack.transform(_part(t, 120, _bent)) * (46 + k * 4.5);
     return up * fall(t - leaves(k, right));
   }
 
   /// The height of the arch for card [n] of the whole deck, from below: it springs up, and runs down like rain.
   static double arch(double t, int n) =>
-      104 * Curves.easeOutBack.transform(_part(t, _arched, _runs - 50)) * fall(t - _runs - n * 11, 135);
+      66 * _ease(t, _arched, _runs - 50) * fall(t - _runs - n * 11, 150);
 
   /// How far the corner is still held up, 1 to 0.
   static double _held(double t) =>
@@ -486,40 +539,36 @@ class Riffle {
   /// The first finger, in degrees: 0 with the corner bent up, closer to the cards without it. Every card that goes
   /// kicks it, and it taps the squared deck.
   static double finger(double t, bool right) =>
-      13 * (1 - _held(t)) + 1.5 * _kicks(t, right) + 7 * sin(pi * _part(t, squared + 20, squared + 230));
+      4 + 9 * (1 - _held(t)) + .6 * _kicks(t, right) + 5 * sin(pi * _part(t, squared + 20, squared + 230));
 
   /// The thumb, in degrees: it presses the near edge, and lifts for the arch to run down.
   static double thumb(double t, bool right) =>
-      -4 * _held(t) - .8 * _kicks(t, right) + 9 * _ease(t, _arched, _runs - 50) * (1 - _ease(t, _runs, _together));
+      -4 * _held(t) - .3 * _kicks(t, right) + 9 * _ease(t, _arched, _runs - 50) * (1 - _ease(t, _runs, _together));
 
   /// Where the point [u], [v] (0 to 1 over the card) of card [k] is on the stage, and how light it is there.
   static (Offset, double) point(double t, int k, bool right, double u, double v) {
     final side = right ? 1 : -1, n = cards * 2, woven = k * 2 + (right ? 1 : 0), since = t - leaves(k, right);
     // The far corner is bent up, the near edge is under the thumb.
-    final raised = lift(t, k, right) * (1 - .45 * v), hill = arch(t, woven);
-    // From the outer edge, which the fingers hold, to the inner one. Falling, its end comes last, as a whip's.
-    final out = right ? 1 - u : u, whip = 2 + 1.1 * sin(pi * _part(since, 0, 150));
+    final raised = lift(t, k, right) * (1 - .2 * v), hill = arch(t, woven);
+    // From the outer edge, which the fingers hold, to the inner one.
+    final out = right ? 1 - u : u;
     final long = _w * out - 2 * raised * raised / (3 * _w) * out * out * out;
     // On the air under it a card slips as it lands; the hands put the deck straight.
     final loose = _part(since, 60, 180) * (1 - _ease(t, _together, squared - 70)), slip = sin(k * 12.9 + (right ? 2 : 0));
-    final x = side * (_w / 2 - long) + loose * slip * 7, y = (v - .5) * _h + loose * cos(k * 7.3 + (right ? 1 : 0)) * 8;
-    final a = (side * tilt(t) + loose * slip * 1.6) * pi / 180;
-    // In its packet, in the woven deck, in a packet again: the pile keeps its thickness.
-    final slot = t >= cut
-        ? _mix(k + (right ? cards : 0), k + cards / 2, _ease(t, cut, turn))
-        : _mix(k + cards / 2, woven, _part(since, 0, 118));
+    final x = side * (_w / 2 - long) + loose * slip * 3, y = (v - .5) * _h + loose * cos(k * 7.3 + (right ? 1 : 0)) * 3;
+    final a = (side * tilt(t) + loose * slip * .6) * pi / 180;
+    // In its packet, then in the woven deck: the pile keeps its thickness.
+    final slot = _mix(k + cards / 2, woven, _part(since, 0, 130));
     final pile = (slot - n / 2) * 25.6 / n;
     var at = Offset(800 + side * half(t) + x * cos(a) - y * sin(a) + pile, 540 + x * sin(a) + y * cos(a) - pile);
     final reach = half(t) + _w / 2, off = ((at.dx - 800) / reach).clamp(-1.0, 1.0);
-    // The upper half of a cut deck goes over in a small bow.
-    final over = right ? 46 * sin(pi * _part(t, cut, turn - 60)) : 0.0;
-    final high = raised * pow(out, whip) + hill * (1 - off * off) + over;
+    final high = raised * out * out + hill * (1 - off * off);
     // Arched, the cards take less room.
     at = Offset(800 + (at.dx - 800) * (1 - hill / 1100), at.dy);
     // Seen a little from the front, and what is nearer is larger.
     at = Offset(800 + (at.dx - 800) * (1 + high / 2600), at.dy - high * .62);
     final slope = -side * 2 * raised * out / _w - 2 * hill * off / reach;
-    return (at, (1 - .9 * max(0, -slope) - .12 * max(0, slope)).clamp(.45, 1.0));
+    return (at, (1 - .32 * max(0, -slope) - .12 * max(0, slope)).clamp(.7, 1.0));
   }
 
   static double _mix(num a, num b, double k) => a + (b - a) * k;
@@ -554,10 +603,8 @@ class _RifflePainter extends CustomPainter {
     final back = _back ??= _card();
     final paint = Paint()
       ..shader = ui.ImageShader(back, TileMode.clamp, TileMode.clamp, Matrix4.identity().storage, filterQuality: FilterQuality.medium);
-    // The cut takes the upper half away to the right; while shuffled, they lie as they fall.
     final order = [
-      for (var k = 0; k < Riffle.cards; k++) ...[(k, false), if (t < Riffle.cut) (k, true)],
-      if (t >= Riffle.cut) for (var k = 0; k < Riffle.cards; k++) (k, true),
+      for (var k = 0; k < Riffle.cards; k++) ...[(k, false), (k, true)],
     ];
     // Those still on the thumbs are above all that have fallen.
     bool held((int, bool) c) => t < Riffle.leaves(c.$1, c.$2);
