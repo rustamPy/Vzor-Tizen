@@ -2896,7 +2896,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }
     final resume = WatchHistory.shared.resume(widget.media.url, episode.id);
-    if (!widget.media.url.startsWith('file:')) Library.shared.startedWatching(widget.media);
+    // A moment later: this runs while the player is being built, when the screens under it, which show the list,
+    // can't be redrawn.
+    final media = widget.media;
+    if (!media.url.startsWith('file:')) scheduleMicrotask(() => Library.shared.startedWatching(media));
     // The saved place is in the timeline of the player it was watched with; another one gets moved.
     final last = Settings.shared.lastPlayed(widget.media.url);
     if (at == null && resume != null && last != null) _switchFrom = (last, Duration(milliseconds: (resume * 1000).round()));
