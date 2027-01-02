@@ -133,8 +133,9 @@ class Updater extends ChangeNotifier {
     return false;
   }
 
-  /// The page with the release: the installer there puts it on the TV.
-  Future<void> install() => launchUrl(Uri.parse('https://github.com/rustamPy/KinoLet-TV/releases/latest'),
+  /// The page with the release: the installer there puts it on the TV. On a Mac, the new app itself.
+  Future<void> install() => launchUrl(
+      Uri.parse('https://github.com/rustamPy/KinoLet-TV/releases/latest${Platform.isMacOS ? '/download/Kinolet-for-mac.dmg' : ''}'),
       mode: LaunchMode.externalApplication);
 
   void dismiss() {
