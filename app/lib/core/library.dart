@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show max;
@@ -48,6 +49,10 @@ class DiskStore {
     } catch (_) {}
   }
 }
+
+/// Changes a list a moment later. For a screen that opens or closes: the others, which show the list, can't be
+/// redrawn while it is being built or taken down.
+void onceDrawn(void Function() change) => scheduleMicrotask(change);
 
 enum WatchStatus {
   watching('Смотрю', CupertinoIcons.play_circle_fill, Color(0xFFFF5A36)),
