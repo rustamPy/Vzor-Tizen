@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -34,12 +35,15 @@ class _Pose {
   }
 }
 
-/// Two huge orange hands and a deck of film cards: the loading screen of "Что посмотреть". They riffle
-/// the deck, square it, let it fly from hand to hand, and deal the five chosen, the best one last.
+/// Two huge hands and a deck of film cards: the loading screen of "Что посмотреть". They riffle
+/// the deck as people do ([Riffle]), and deal the five chosen, the best one last.
 /// Every card and hand is painted once and then only moved ([Flow]), so a TV keeps up.
 class Deck extends StatefulWidget {
   const Deck({super.key, required this.mode, this.liked = const [], this.five, this.still = false, this.deals = true, this.onCount, this.onShown, this.onDone});
   final DeckMode mode;
+
+  /// Of the mark on the cards, and of the picker's numbers.
+  static const orange = Color(0xFFFF7A1A);
 
   /// Seen in the fan, and flying by while the cards are shuffled.
   final List<MediaItem> liked;
@@ -70,18 +74,21 @@ class Deck extends StatefulWidget {
 class _DeckState extends State<Deck> with SingleTickerProviderStateMixin {
   static const _count = 16;
 
-  // ms: one turn of the shuffle and its parts; a card of the deal.
-  static const _turn = 3900.0, _step = 430.0;
+  // ms: a card of the deal.
+  static const _step = 430.0;
 
   static const _leftOff = _Pose(-700, 1300, turn: -10), _rightOff = _Pose(2300, 1300, turn: 10);
-  static const _left0 = _Pose(530, 520, turn: -10), _right0 = _Pose(1070, 520, turn: 10);
-  static const _leftPile = _Pose(754, 540), _rightPile = _Pose(846, 540);
-  static const _leftWide = _Pose(420, 590, turn: -14), _rightWide = _Pose(1180, 560, turn: 12);
+
+  /// The hands at the squared deck.
+  static final _leftPile = _handAt(Riffle.squared, left: true), _rightPile = _handAt(Riffle.squared);
 
   late final Ticker _ticker = createTicker(_tick);
   final _moved = ValueNotifier(0);
   final _cards = List.filled(_count, const _Pose(800, 1300, flip: 180));
   _Pose _left = _leftOff, _right = _rightOff;
+
+  /// How far into a turn of the shuffle, in ms; null when the cards are not shuffled.
+  double? _riffle;
 
   /// What goes on now: given its time in ms, false when it is over.
   bool Function(double ms)? _now;
@@ -168,6 +175,7 @@ class _DeckState extends State<Deck> with SingleTickerProviderStateMixin {
 
   void _enter() {
     _dealt = null;
+    _riffle = null;
     switch (widget.mode) {
       case DeckMode.away:
         _glide([for (final c in _cards) c.at(y: 1400)], _leftOff, _rightOff, 400);
@@ -181,77 +189,75 @@ class _DeckState extends State<Deck> with SingleTickerProviderStateMixin {
               _Pose(1265 + (i - 2) * 66, 410 + (i - 2).abs() * 20, turn: (i - 2) * 11, flip: 180, z: i.toDouble())
             else
               const _Pose(1290, 470, turn: 6, flip: 180, z: -1, seen: 0),
-        ], _leftOff, const _Pose(1430, 640, turn: 10, size: .95), 600);
+        ], _leftOff, const _Pose(1475, 490, turn: 30, size: .95), 600);
       case DeckMode.shuffle:
         if (widget.still) {
           _glide([for (var i = 0; i < _count; i++) _pack(const _Pose(800, 540), i)], _leftPile, _rightPile, 1,
               () => widget.five != null ? _deal() : null);
         } else {
-          _glide([for (var i = 0; i < _count; i++) _shuffled(i, 0)], _left0, _right0, 600, _shuffle);
+          _glide([for (var i = 0; i < _count; i++) _parted(i)], _handAt(0, left: true), _handAt(0), 600, _shuffle);
         }
     }
   }
 
   void _shuffle() => _play((t) {
-        final at = t % _turn;
-        // At the start of a turn or with the deck squared: the cards are never caught in the air.
-        if (widget.five != null && (t >= _turn && at < 120 || at >= 1500 && at < 1700)) {
-          _gather();
+        final at = t % Riffle.turn;
+        // With the deck squared, or at rest in two hands: the cards are never caught in the air.
+        if (widget.five != null && (at >= Riffle.squared && at < Riffle.parted || t >= Riffle.turn && at < 120)) {
+          _gather(at);
           return true;
         }
-        _left = _leftAt(at);
-        _right = _rightAt(at);
+        _riffle = at;
+        _left = _handAt(at, left: true);
+        _right = _handAt(at);
         for (var i = 0; i < _count; i++) {
-          _cards[i] = _shuffled(i, at);
+          _cards[i] = _passed(i, at);
         }
         return true;
       });
 
-  void _gather() {
-    final low = widget.deals ? 720.0 : 540.0;
-    _glide([for (var i = 0; i < _count; i++) _pack(_Pose(800, low), i)], _leftPile.at(y: low), _rightPile.at(y: low), 480, _deal);
+  /// Card [i] after the deck is squared: the left hand takes it all, and the upper half flies over to the right
+  /// one, each card with its film to be seen. Those of the chosen stay: no one is to know them yet.
+  static _Pose _passed(int i, double t) {
+    const n = _count ~/ 2;
+    final half = Riffle.half(t), turn = Riffle.tilt(t);
+    final left = _Pose(800 - half, 540, turn: -turn), right = _Pose(800 + half, 540, turn: turn);
+    if (i >= n) {
+      // The half that stays settles to where the next turn begins.
+      final up = 6.4 * Riffle.flight(t, 3);
+      return _pack(left.at(x: left.x + up, y: 540 - up), i - n);
+    }
+    final j = n - 1 - i, k = Riffle.flight(t, j);
+    final from = _pack(left, i + n), to = _pack(right, j + n ~/ 2);
+    if (k <= 0) return from;
+    if (k >= 1) return to;
+    // Thrown, it goes along at one speed, up and down as gravity has it, and turns over twice.
+    final p = _Pose.mix(from, to, k);
+    double over(double a) => 180 * Curves.easeInOut.transform(((k - a) / .34).clamp(0.0, 1.0));
+    return p.at(y: p.y - 600 * k * (1 - k), turn: p.turn + sin(pi * k) * 9, flip: 180 + over(0) + over(.66), z: 40.0 + j);
+  }
+
+  void _gather(double at) {
+    final low = widget.deals ? 180.0 : 0.0;
+    _riffle = null;
+    for (var i = 0; i < _count; i++) {
+      _cards[i] = at < 120 ? _parted(i) : _pack(const _Pose(800, 540), i);
+    }
+    _glide([for (var i = 0; i < _count; i++) _pack(_Pose(800, 540 + low), i)], _leftPile.at(y: _leftPile.y + low),
+        _rightPile.at(y: _rightPile.y + low), 480, _deal);
   }
 
   static _Pose _pack(_Pose hand, int i) => _Pose(hand.x + (i - _count / 2) * 1.6, hand.y - (i - _count / 2) * 1.6, turn: hand.turn, flip: 180, z: i.toDouble());
 
-  static _Pose _keys(double t, List<(double, _Pose)> keys) {
-    var i = 0;
-    while (i < keys.length - 2 && t > keys[i + 1].$1) {
-      i++;
-    }
-    final (a, p) = keys[i];
-    final (b, q) = keys[i + 1];
-    return _Pose.mix(p, q, _ease((t - a) / (b - a)));
+  /// Card [i] in one of the two packets a turn of the shuffle begins with.
+  static _Pose _parted(int i) {
+    final right = i >= _count ~/ 2, side = right ? 1 : -1;
+    return _pack(_Pose(800 + side * Riffle.half(0), 540, turn: side * Riffle.tilt(0)), i % (_count ~/ 2) + _count ~/ 4).at(z: i.toDouble());
   }
 
-  static _Pose _leftAt(double t) => _keys(t, [
-        (0, _left0), (250, _left0.at(x: 590, turn: 10)), (1250, _left0.at(x: 590, turn: 6)), (1500, _leftPile), //
-        (1700, _leftPile.at(y: 556)), (2100, _leftWide), (3250, _leftWide), (_turn, _left0),
-      ]);
-  static _Pose _rightAt(double t) => _keys(t, [
-        (0, _right0), (250, _right0.at(x: 1010, turn: -10)), (1250, _right0.at(x: 1010, turn: -6)), (1500, _rightPile), //
-        (1700, _rightPile.at(y: 556)), (2100, _rightWide), (3250, _rightWide), (_turn, _right0),
-      ]);
-
-  /// Card [i] at [t] ms of a turn: the halves fall into each other, are squared, fly over, are parted.
-  static _Pose _shuffled(int i, double t) {
-    final odd = i.isOdd, hand = odd ? _rightAt(t) : _leftAt(t);
-    final pile = _Pose(800 + (i - _count / 2) * 1.2, 540 - i * 1.5, flip: 180, z: i + 20);
-    if (t < 1500) {
-      final k = _ease((t - 250 - i * 62) / 330), flat = 1 - ((t - 1250) / 250).clamp(0.0, 1.0);
-      final p = _Pose.mix(_pack(hand, i), pile.at(turn: flat * (odd ? 7 : -7)), k);
-      return p.at(y: p.y - sin(k * pi) * 120, z: k > .5 ? i + 20 : i.toDouble());
-    }
-    if (t < 1700) return pile.at(y: pile.y + hand.y - 540);
-    if (t < 2100) return _Pose.mix(pile, _pack(_leftWide, i), _ease((t - 1700) / 400));
-    final j = _count - 1 - i;
-    if (t < 3250) {
-      final k = ((t - 2100 - j * 44) / 480).clamp(0.0, 1.0), e = Curves.easeInOut.transform(k), up = sin(e * pi);
-      final p = _Pose.mix(_pack(_leftWide, i), _pack(_rightWide, j), e);
-      return p.at(y: p.y - up * 190, turn: p.turn - up * 18, flip: 180 + 360 * e, z: k > 0 && k < 1 ? 40.0 + j : p.z);
-    }
-    return _Pose.mix(_pack(_rightWide, j), _pack(hand, i), odd ? 1 : _ease((t - 3250) / 650));
-  }
+  /// A hand at [t] ms of a turn, round its packet; near to each other, they keep their fingers from crossing.
+  static _Pose _handAt(double t, {bool left = false}) =>
+      _Pose(800 + (left ? -1 : 1) * max(Riffle.half(t) + 45, 116), 558 + Riffle.press(t));
 
   /// The last cards of the deck are the chosen: the fifth goes first, the best one last.
   void _deal() {
@@ -299,7 +305,7 @@ class _DeckState extends State<Deck> with SingleTickerProviderStateMixin {
       // The right hand throws each card, then both go and take the rest of the deck along.
       final flick = t < before ? sin(t % _step / _step * pi) : 0.0, out = _ease((t - before - 250) / 600);
       _left = _Pose.mix(l, _leftOff, out);
-      _right = _Pose.mix(r.at(x: r.x + flick * 120, y: r.y - flick * 36, turn: flick * 10), _rightOff, out);
+      _right = _Pose.mix(r.at(x: r.x + flick * 120, y: r.y - flick * 36, turn: r.turn + flick * 10), _rightOff, out);
       for (var i = 0; i < _count - n; i++) {
         _cards[i] = from[i].at(y: from[i].y + out * 900);
       }
@@ -323,11 +329,12 @@ class _DeckState extends State<Deck> with SingleTickerProviderStateMixin {
               delegate: _Mover(this),
               children: [
                 for (var i = 0; i < _count; i++) ...[
-                  if (_face(i) case final m?) PosterFace(m, key: ValueKey('$i ${m.url}')) else const _Back(),
+                  if (_face(i) case final m?) PosterFace(m, key: ValueKey('$i ${m.url}')) else _Front(i),
                   const _Back(),
                 ],
-                const CustomPaint(painter: HandPainter()),
-                const CustomPaint(painter: HandPainter()),
+                CustomPaint(painter: _HandsPainter(this, front: false)),
+                CustomPaint(painter: _RifflePainter(this)),
+                CustomPaint(painter: _HandsPainter(this, front: true)),
               ],
             ),
           ),
@@ -340,10 +347,20 @@ class _Mover extends FlowDelegate {
   final _DeckState deck;
 
   @override
-  BoxConstraints getConstraintsForChild(int i, BoxConstraints constraints) => BoxConstraints.tight(const Size(240, 360));
+  BoxConstraints getConstraintsForChild(int i, BoxConstraints constraints) =>
+      BoxConstraints.tight(i >= _DeckState._count * 2 ? const Size(1600, 900) : const Size(240, 360));
 
   @override
   void paintChildren(FlowPaintingContext context) {
+    // Three fingers are behind the cards, the first one and the thumb before them: so a hand holds.
+    const behind = _DeckState._count * 2;
+    context.paintChild(behind);
+    if ((deck._riffle ?? Riffle.parted) < Riffle.parted) {
+      context
+        ..paintChild(behind + 1)
+        ..paintChild(behind + 2);
+      return;
+    }
     final order = [for (var i = 0; i < _DeckState._count; i++) i]..sort((a, b) {
         final z = deck._cards[a].z.compareTo(deck._cards[b].z);
         return z != 0 ? z : a - b;
@@ -360,18 +377,35 @@ class _Mover extends FlowDelegate {
         ..translateByDouble(-120, -180, 0, 1);
       context.paintChild(i * 2 + (side > 0 ? 0 : 1), transform: m, opacity: p.seen);
     }
-    for (final (n, p) in [deck._left, deck._right].indexed) {
-      if (p.y > 1250) continue;
-      final m = Matrix4.translationValues(p.x, p.y, 0)
-        ..scaleByDouble(n == 0 ? -1 : 1, 1, 1, 1)
-        ..rotateZ((n == 0 ? -p.turn : p.turn) * pi / 180)
-        ..scaleByDouble(p.size, p.size, 1, 1);
-      context.paintChild(_DeckState._count * 2 + n, transform: m);
-    }
+    context.paintChild(behind + 2);
   }
 
   @override
   bool shouldRepaint(_Mover old) => old.deck != deck;
+}
+
+/// The front of a card for someone who has watched nothing yet.
+class _Front extends StatelessWidget {
+  const _Front(this.n);
+  final int n;
+  static const _signs = [
+    Icons.movie_outlined, Icons.star_rounded, Icons.local_movies_outlined, Icons.favorite_rounded, //
+    Icons.theaters_rounded, Icons.videocam_outlined, Icons.live_tv_rounded, Icons.play_arrow_rounded,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final color = n.isEven ? Deck.orange : K.slate, sign = _signs[n % _signs.length];
+    return DecoratedBox(
+      decoration: BoxDecoration(
+          color: K.screen, borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0x55000000))),
+      child: Stack(alignment: Alignment.center, children: [
+        Icon(sign, size: 130, color: color),
+        Positioned(left: 14, top: 14, child: Icon(sign, size: 34, color: color)),
+        Positioned(right: 14, bottom: 14, child: RotatedBox(quarterTurns: 2, child: Icon(sign, size: 34, color: color))),
+      ]),
+    );
+  }
 }
 
 /// The back of a card: Kinolet's "K" on dark stripes.
@@ -416,7 +450,7 @@ class _BackPainter extends CustomPainter {
             ..lineTo(12, 43)
             ..lineTo(1, 43)
             ..close(),
-          Paint()..color = HandPainter.skin)
+          Paint()..color = Deck.orange)
       ..restore()
       ..drawRRect(
           all.deflate(.5),
@@ -429,93 +463,438 @@ class _BackPainter extends CustomPainter {
   bool shouldRepaint(_BackPainter old) => false;
 }
 
-/// The right hand: fingers over the edge of a card whose middle is at 0,0, the thumb above, the arm
-/// out of the lower corner. The left one is its mirror.
-class HandPainter extends CustomPainter {
-  const HandPainter();
-  static const skin = Color(0xFFFF7A1A), _dark = Color(0xFF7A2A05);
+/// One turn of the shuffle, as people do it: the first fingers bend the near corners of two packets up
+/// and let the cards go one by one, left and right in turn, and each falls faster and faster; the woven halves are pushed
+/// together and arched, the arch runs down from its lowest card; the deck is squared, and half of it
+/// flies over to the other hand, card by card.
+/// Everything follows from the time alone: gravity, a bounce that dies away, cards that slip as they land.
+class Riffle {
+  static const turn = 5250.0, squared = 2800.0, parted = 3050.0;
+  static const _bent = 450.0, _pushed = 1500.0, _arched = 1700.0, _runs = 1960.0, _together = 2420.0;
 
-  // Where each finger is and how far it reaches.
-  static const _fingers = [(-84.0, 26.0), (-12.0, 4.0), (60.0, 18.0), (128.0, 52.0)];
+  /// In each packet.
+  static const cards = 13;
+  static const _w = 240.0, _h = 360.0;
+
+  static double _part(double t, double a, double b) => ((t - a) / (b - a)).clamp(0.0, 1.0);
+  static double _ease(double t, double a, double b) => Curves.easeInOut.transform(_part(t, a, b));
+
+  /// From the middle of the deck to that of a packet.
+  static double half(double t) =>
+      160 - 62 * _ease(t, 0, _bent) - 32 * _ease(t, _pushed, _arched) - 66 * _ease(t, _together, squared - 40) +
+      265 * _ease(t, parted, parted + 400) - 105 * _ease(t, turn - 420, turn);
+
+  /// How far card [n] of those that fly from the left hand to the right one is, 0 to 1.
+  static double flight(double t, int n) => _part(t, parted + 330 + n * 130, parted + 330 + n * 130 + 520);
+
+  /// The packets meet with their near corners, in degrees.
+  static double tilt(double t) => 6 * min(1, half(t) / 98);
+
+  /// What is left of a height [ms] after it was let go: it falls faster and faster, lands after [whole] and
+  /// bounces twice, lower each time.
+  static double fall(double ms, [double whole = 130]) {
+    final x = ms / whole;
+    if (x <= 0) return 1;
+    if (x < 1) return 1 - x * x;
+    if (x < 1.9) return .05 * sin(pi * (x - 1) / .9);
+    return x < 2.5 ? .015 * sin(pi * (x - 1.9) / .6) : 0;
+  }
+
+  /// A spring struck [ms] ago: it swings, less and less.
+  static double _swing(double ms, double period, double fades) => ms <= 0 ? 0 : sin(2 * pi * ms / period) * exp(-ms / fades);
+
+  /// The hands go down with what they press, and the squared deck is knocked on the table.
+  static double press(double t) => 14 * sin(pi * _part(t, _pushed, _runs)) + 20 * _swing(t - squared + 70, 190, 80);
+
+  /// When card [k] of a packet, counted from below, leaves the thumb: slowly at first, then in a run. No hand is a clock.
+  static double leaves(int k, bool right) {
+    final n = (k * 2 + (right ? 1 : 0)) / (cards * 2 - 1);
+    return _bent + 60 + 920 * (1.35 * n - .35 * n * n) + 9 * sin(k * 2.4 + (right ? 1.3 : 0));
+  }
+
+  /// The push each card gives the hand as it goes, added up.
+  static double _kicks(double t, bool right) {
+    var sum = 0.0;
+    for (var k = 0; k < cards; k++) {
+      final ms = t - leaves(k, right);
+      if (ms > 0 && ms < 260) sum += _swing(ms, 120, 55);
+    }
+    return sum;
+  }
+
+  /// How high the inner edge of that card is. Bent further than it is held, it comes back a little.
+  static double lift(double t, int k, bool right) {
+    final up = Curves.easeOutBack.transform(_part(t, 120, _bent)) * (46 + k * 4.5);
+    return up * fall(t - leaves(k, right));
+  }
+
+  /// The height of the arch for card [n] of the whole deck, from below: it springs up, and runs down like rain.
+  static double arch(double t, int n) =>
+      66 * _ease(t, _arched, _runs - 50) * fall(t - _runs - n * 11, 150);
+
+  /// How far the corner is still held up, 1 to 0.
+  static double _held(double t) =>
+      Curves.easeOutBack.transform(_part(t, 120, _bent)) * (1 - _ease(t, leaves(cards - 4, false), leaves(cards - 1, true) + 90));
+
+  /// The first finger, in degrees: 0 with the corner bent up, closer to the cards without it. Every card that goes
+  /// kicks it, and it taps the squared deck.
+  static double finger(double t, bool right) =>
+      4 + 9 * (1 - _held(t)) + .6 * _kicks(t, right) + 5 * sin(pi * _part(t, squared + 20, squared + 230));
+
+  /// The thumb, in degrees: it presses the near edge, and lifts for the arch to run down.
+  static double thumb(double t, bool right) =>
+      -4 * _held(t) - .3 * _kicks(t, right) + 9 * _ease(t, _arched, _runs - 50) * (1 - _ease(t, _runs, _together));
+
+  /// Where the point [u], [v] (0 to 1 over the card) of card [k] is on the stage, and how light it is there.
+  static (Offset, double) point(double t, int k, bool right, double u, double v) {
+    final side = right ? 1 : -1, n = cards * 2, woven = k * 2 + (right ? 1 : 0), since = t - leaves(k, right);
+    // The far corner is bent up, the near edge is under the thumb.
+    final raised = lift(t, k, right) * (1 - .2 * v), hill = arch(t, woven);
+    // From the outer edge, which the fingers hold, to the inner one.
+    final out = right ? 1 - u : u;
+    final long = _w * out - 2 * raised * raised / (3 * _w) * out * out * out;
+    // On the air under it a card slips as it lands; the hands put the deck straight.
+    final loose = _part(since, 60, 180) * (1 - _ease(t, _together, squared - 70)), slip = sin(k * 12.9 + (right ? 2 : 0));
+    final x = side * (_w / 2 - long) + loose * slip * 3, y = (v - .5) * _h + loose * cos(k * 7.3 + (right ? 1 : 0)) * 3;
+    final a = (side * tilt(t) + loose * slip * .6) * pi / 180;
+    // In its packet, then in the woven deck: the pile keeps its thickness.
+    final slot = _mix(k + cards / 2, woven, _part(since, 0, 130));
+    final pile = (slot - n / 2) * 25.6 / n;
+    var at = Offset(800 + side * half(t) + x * cos(a) - y * sin(a) + pile, 540 + x * sin(a) + y * cos(a) - pile);
+    final reach = half(t) + _w / 2, off = ((at.dx - 800) / reach).clamp(-1.0, 1.0);
+    final high = raised * out * out + hill * (1 - off * off);
+    // Arched, the cards take less room.
+    at = Offset(800 + (at.dx - 800) * (1 - hill / 1100), at.dy);
+    // Seen a little from the front, and what is nearer is larger.
+    at = Offset(800 + (at.dx - 800) * (1 + high / 2600), at.dy - high * .62);
+    final slope = -side * 2 * raised * out / _w - 2 * hill * off / reach;
+    return (at, (1 - .32 * max(0, -slope) - .12 * max(0, slope)).clamp(.7, 1.0));
+  }
+
+  static double _mix(num a, num b, double k) => a + (b - a) * k;
+}
+
+/// The backs of the cards while they are shuffled, each bent as it is.
+class _RifflePainter extends CustomPainter {
+  _RifflePainter(this.deck) : super(repaint: deck._moved);
+  final _DeckState deck;
+  static const _bends = 8, _rows = 2, _edge = 2.0;
+  static ui.Image? _back;
+
+  /// The net a card is bent by: two triangles for each of its squares.
+  static final _net = [
+    for (var i = 0; i < _bends; i++)
+      for (var j = 0; j < _rows; j++)
+        for (final (a, b) in const [(0, 0), (1, 0), (0, 1), (1, 0), (1, 1), (0, 1)]) (i + a) * (_rows + 1) + j + b,
+  ];
+
+  /// One card's back, twice as large, with a clear edge: drawn bent it stays smooth.
+  static ui.Image _card() {
+    final r = ui.PictureRecorder(), c = Canvas(r)..scale(2);
+    c.translate(_edge, _edge);
+    const _BackPainter().paint(c, const Size(240, 360));
+    return r.endRecording().toImageSync(488, 728);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    Paint line(Color c, double w) => Paint()
-      ..color = c
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = w
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    Paint fill(Color c) => Paint()..color = c;
-    void box(double x, double y, double w, double h, double r, Color c) =>
-        canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromLTWH(x, y, w, h), Radius.circular(r)), fill(c));
-
-    canvas
-      ..save()
-      ..translate(470, 226)
-      ..rotate(48 * pi / 180);
-    box(70, -132, 1300, 264, 0, const Color(0xFF2A3350));
-    canvas
-      ..drawLine(const Offset(130, -60), const Offset(1300, -60), line(K.slate, 8))
-      ..drawLine(const Offset(130, 50), const Offset(1300, 50), line(K.slate, 8));
-    box(-6, -146, 112, 292, 34, K.screen);
-    canvas
-      ..drawCircle(const Offset(52, 92), 15, fill(K.amber))
-      ..restore();
-
-    final thumb = Path()
-      ..moveTo(300, -70)
-      ..quadraticBezierTo(226, -150, 104, -166);
-    void digits(Color c, double w) {
-      for (final (y, x) in _fingers) {
-        canvas.drawPath(
-            Path()
-              ..moveTo(230, y + 4)
-              ..quadraticBezierTo(140, y - 10, x, y),
-            line(c, w));
+    final t = deck._riffle;
+    if (t == null) return;
+    final back = _back ??= _card();
+    final paint = Paint()
+      ..shader = ui.ImageShader(back, TileMode.clamp, TileMode.clamp, Matrix4.identity().storage, filterQuality: FilterQuality.medium);
+    final order = [
+      for (var k = 0; k < Riffle.cards; k++) ...[(k, false), (k, true)],
+    ];
+    // Those still on the thumbs are above all that have fallen.
+    bool held((int, bool) c) => t < Riffle.leaves(c.$1, c.$2);
+    for (final (k, right) in [...order.where((c) => !held(c)), ...order.where(held)]) {
+      final points = <Offset>[], on = <Offset>[], light = <Color>[];
+      for (var i = 0; i <= _bends; i++) {
+        for (var j = 0; j <= _rows; j++) {
+          final v = j / _rows;
+          final (at, shade) = Riffle.point(t, k, right, i / _bends, v);
+          points.add(at);
+          on.add(Offset(488 * i / _bends, 728 * v));
+          light.add(Color.from(alpha: 1, red: shade, green: shade, blue: shade));
+        }
       }
-      canvas.drawPath(thumb, line(c, w + 8));
+      canvas.drawVertices(ui.Vertices(VertexMode.triangles, points, textureCoordinates: on, colors: light, indices: _net),
+          BlendMode.modulate, paint);
     }
-
-    final palm = Path()
-      ..moveTo(200, -116)
-      ..cubicTo(280, -150, 380, -110, 430, -30)
-      ..lineTo(570, 160)
-      ..lineTo(400, 312)
-      ..lineTo(300, 214)
-      ..cubicTo(262, 176, 226, 162, 200, 158)
-      ..close();
-    digits(_dark, 76);
-    canvas
-      ..drawPath(palm, fill(skin))
-      ..drawPath(palm, line(_dark, 10));
-    digits(skin, 62);
-
-    const light = Color(0xFFFFA552), nail = Color(0xFFFFD9B0);
-    for (final (y, x) in _fingers) {
-      canvas.drawLine(Offset(x + 62, y - 17), Offset(x + 128, y - 17), line(light, 9));
-      box(x - 20, y - 17, 42, 34, 15, nail);
+    // The air the falling cards move: short bows over them, each side in its turn.
+    for (final (from, to, n) in [(Riffle.leaves(1, false), Riffle.leaves(Riffle.cards - 1, true), 5), (Riffle._runs, Riffle._together, 2)]) {
+      if (t <= from || t >= to) continue;
+      final at = (t - from) / (to - from) * n, k = at % 1, side = at.floor().isEven ? -1 : 1, seen = sin(pi * k);
+      for (final (x, y, long) in const [(232.0, 262.0, 74.0), (270.0, 282.0, 48.0)]) {
+        final a = Offset(800 + side * (x + 14 * k), y + 26 * k - long / 2), b = a + Offset(side * long * .55, long);
+        _Ink.pen(canvas, a, (a + b) / 2 + Offset(side * 10, -8), b, 2.4 * seen, K.screen.withValues(alpha: .75 * seen));
+      }
     }
-    canvas
-      ..drawPath(
-          Path()
-            ..moveTo(330, -84)
-            ..quadraticBezierTo(392, -50, 424, 0),
-          line(light, 9))
-      ..save()
-      ..translate(108, -166)
-      ..rotate(10 * pi / 180);
-    box(-24, -20, 48, 38, 17, nail);
-    canvas.restore();
-    for (final (x, y) in [(254.0, -66.0), (250.0, 6.0), (252.0, 76.0)]) {
-      canvas.drawPath(
-          Path()
-            ..moveTo(x, y)
-            ..quadraticBezierTo(x + 14, y + 13, x + 9, y + 28),
-          line(const Color(0xFFC9500B), 6));
+    // The knock of the squared deck, as it is drawn: short strokes that fly apart.
+    final knock = Riffle._part(t, Riffle.squared - 40, Riffle.squared + 170);
+    if (knock <= 0 || knock >= 1) return;
+    for (var i = 0; i < 5; i++) {
+      final way = Offset.fromDirection(-pi * .75 + i * pi / 8), from = const Offset(800, 500) + Offset(way.dx * 190, way.dy * 220);
+      _Ink.pen(canvas, from + way * (70 * knock), from + way * (90 * knock + 14), from + way * (78 * knock + 52 * (1 - knock) + 4), 3.6 * (1 - knock), K.screen);
     }
   }
 
   @override
-  bool shouldRepaint(HandPainter old) => false;
+  bool shouldRepaint(_RifflePainter old) => old.deck != deck;
+}
+
+/// The ink and the tones the hands are drawn with, as in an anime.
+abstract final class _Ink {
+  static const ink = Color(0xFF5B2C1F), base = Color(0xFFF7D9BE), dark = Color(0xFFDDA286), nail = Color(0xFFF3C3AD);
+
+  static Paint line(double w, [Color c = ink]) => Paint()
+    ..color = c
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = w
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  static Paint fill(Color c) => Paint()..color = c;
+
+  /// On through the points of [l], softly.
+  static void smooth(Path p, List<Offset> l) {
+    for (var i = 0; i < l.length - 1; i++) {
+      final before = l[max(0, i - 1)], a = l[i], b = l[i + 1], after = l[min(l.length - 1, i + 2)];
+      final c = a + (b - before) / 6, d = b - (after - a) / 6;
+      p.cubicTo(c.dx, c.dy, d.dx, d.dy, b.dx, b.dy);
+    }
+  }
+
+  static Path curve(List<Offset> l) {
+    final p = Path()..moveTo(l.first.dx, l.first.dy);
+    smooth(p, l);
+    return p;
+  }
+
+  /// A stroke of a pen: thick in the middle, nothing at its ends.
+  static void pen(Canvas c, Offset a, Offset by, Offset b, double w, [Color color = ink]) {
+    final n = (b - a) / (b - a).distance * w, side = Offset(-n.dy, n.dx), on = by + side, under = by - side;
+    c.drawPath(
+        Path()
+          ..moveTo(a.dx, a.dy)
+          ..quadraticBezierTo(on.dx, on.dy, b.dx, b.dy)
+          ..quadraticBezierTo(under.dx, under.dy, a.dx, a.dy),
+        fill(color));
+  }
+}
+
+/// A left hand that holds a packet of cards, seen from above: the first finger reaches over its far corner, the
+/// thumb lies along its near edge, three fingers are behind. One skin: its points turn round the joints, so
+/// nothing comes apart when a finger moves. The right hand is its mirror.
+class Hand {
+  Hand(this.finger, this.thumb);
+
+  /// How far the first finger and the thumb are turned, in degrees.
+  final double finger, thumb;
+
+  /// What the hand holds is round this point.
+  static const middle = Offset(370, 400);
+  static const _knuckle = Offset(236, 345), _joint = Offset(305, 240), _root = Offset(240, 600);
+
+  static Offset _round(Offset p, Offset at, double degrees) {
+    final a = degrees * pi / 180, d = p - at;
+    return at + Offset(d.dx * cos(a) - d.dy * sin(a), d.dx * sin(a) + d.dy * cos(a));
+  }
+
+  /// How far [p] is from a joint towards what it moves: the skin over the joint goes along only in part.
+  static double _along(Offset p, Offset at, Offset way, double soft) {
+    final d = p - at;
+    return Curves.easeInOut.transform(((d.dx * way.dx + d.dy * way.dy) / soft).clamp(0.0, 1.0));
+  }
+
+  Offset _at(double x, double y) {
+    var p = Offset(x, y);
+    if (y > 525) return _round(p, _root, thumb * _along(p, _root, const Offset(.98, -.2), 90));
+    final low = _along(p, _knuckle, const Offset(.55, -.83), 90), high = _along(p, _joint, const Offset(.75, -.66), 40);
+    p = _round(p, _joint, finger * .7 * high);
+    return _round(p, _knuckle, finger * .6 * low);
+  }
+
+  List<Offset> _all(List<(double, double)> l) => [for (final (x, y) in l) _at(x, y)];
+  void _pen(Canvas c, (double, double) a, (double, double) by, (double, double) b, double w, [Color color = _Ink.ink]) =>
+      _Ink.pen(c, _at(a.$1, a.$2), _at(by.$1, by.$2), _at(b.$1, b.$2), w, color);
+
+  Path _area(List<(double, double)> l) => _Ink.curve(_all(l))..close();
+
+  // From the arm over the back of the hand and the first finger down to the web of the thumb.
+  static const _upper = [
+    (-180.0, 862.0), (-60.0, 704.0), (0.0, 626.0), (44.0, 572.0), (84.0, 512.0), (122.0, 448.0), (150.0, 398.0), //
+    (166.0, 366.0), (188.0, 344.0), (214.0, 316.0), (240.0, 276.0), (262.0, 240.0), (280.0, 221.0), (308.0, 203.0), //
+    (346.0, 177.0), (384.0, 146.0), (410.0, 126.0), (430.0, 118.0), (441.0, 125.0), (441.0, 142.0), (424.0, 172.0), //
+    (396.0, 203.0), (362.0, 232.0), (340.0, 251.0), (327.0, 276.0), (313.0, 316.0), (298.0, 350.0), (278.0, 378.0), //
+    (265.0, 410.0), (262.0, 450.0), (268.0, 492.0), (280.0, 522.0), (297.0, 544.0), //
+  ];
+
+  // And from there round the thumb back to the arm.
+  static const _lower = [
+    (297.0, 544.0), (326.0, 548.0), (354.0, 541.0), (384.0, 535.0), (416.0, 537.0), (438.0, 547.0), (446.0, 564.0), //
+    (440.0, 582.0), (420.0, 592.0), (392.0, 592.0), (362.0, 600.0), (330.0, 614.0), (292.0, 627.0), (256.0, 648.0), //
+    (212.0, 668.0), (168.0, 676.0), (142.0, 698.0), (108.0, 744.0), (48.0, 824.0), (-72.0, 984.0), //
+  ];
+
+  /// The first finger, the thumb and the back of the hand.
+  void front(Canvas c) {
+    final upper = _all(_upper), lower = _all(_lower), skin = _Ink.curve(upper);
+    _Ink.smooth(skin, lower);
+    skin.close();
+    c
+      ..drawPath(
+          skin,
+          Paint()
+            ..shader = ui.Gradient.linear(const Offset(150, 380), const Offset(300, 660),
+                const [Color(0xFFFCE6D0), _Ink.base, Color(0xFFF0C6A6)], const [0, .55, 1]))
+      ..save()
+      ..clipPath(skin);
+    final soft = _Ink.fill(_Ink.dark.withValues(alpha: .38)), dark = _Ink.fill(_Ink.dark.withValues(alpha: .8));
+    // Away from the light, two tones, the darker one narrow: the inner side of the first finger and of the palm.
+    c
+      ..drawPath(
+          _area(const [
+            (446, 124), (424, 172), (396, 203), (362, 232), (340, 251), (327, 276), (313, 316), (298, 350), (278, 378), (265, 410), //
+            (262, 450), (268, 492), (297, 546), (262, 530), (238, 486), (230, 430), (244, 380), (272, 338), (290, 290), (306, 252), //
+            (332, 226), (372, 196), (410, 160), (428, 132), //
+          ]),
+          soft)
+      ..drawPath(
+          _area(const [
+            (444, 138), (424, 174), (396, 205), (362, 234), (340, 253), (327, 278), (313, 318), (298, 352), (278, 380), (265, 412), //
+            (262, 450), (268, 492), (300, 548), (270, 520), (252, 478), (249, 430), (258, 392), (282, 352), (302, 308), (316, 266), //
+            (334, 242), (374, 208), (412, 172), //
+          ]),
+          dark)
+      // The lower side of the thumb, its ball and the wrist.
+      ..drawPath(
+          _area(const [
+            (446, 570), (420, 594), (392, 594), (362, 602), (330, 616), (292, 629), (256, 650), (212, 670), (168, 678), (142, 700), //
+            (108, 746), (48, 826), (-72, 986), (-118, 950), (10, 782), (76, 694), (122, 648), (180, 634), (246, 610), (310, 590), //
+            (366, 578), (420, 576), //
+          ]),
+          soft)
+      ..drawPath(
+          _area(const [
+            (444, 580), (420, 594), (392, 594), (362, 602), (330, 616), (292, 629), (256, 650), (212, 670), (168, 678), (142, 700), //
+            (108, 746), (48, 826), (-72, 986), (-90, 972), (34, 806), (96, 722), (136, 678), (176, 660), (248, 634), (316, 606), //
+            (372, 589), (416, 586), //
+          ]),
+          dark);
+    // The hollows between the sinews, and the knuckles they come from.
+    _pen(c, (196, 352), (182, 372), (164, 424), 10, _Ink.dark.withValues(alpha: .5));
+    _pen(c, (226, 348), (214, 380), (202, 436), 11, _Ink.dark.withValues(alpha: .45));
+    _pen(c, (252, 556), (214, 560), (168, 594), 9, _Ink.dark.withValues(alpha: .3));
+    // The light on the upper side.
+    const light = Color(0xB3FFF6EC);
+    _pen(c, (284, 232), (254, 268), (230, 316), 7, light);
+    _pen(c, (316, 207), (352, 184), (392, 151), 5, light);
+    _pen(c, (318, 558), (350, 552), (384, 546), 6, light);
+    c.restore();
+
+    // The nails.
+    void nail(List<(double, double)> l, (double, double) a, (double, double) b) {
+      final shape = _area(l);
+      c
+        ..drawPath(shape, _Ink.fill(_Ink.nail))
+        ..drawPath(shape, _Ink.line(1.6, _Ink.ink.withValues(alpha: .75)))
+        ..drawLine(_at(a.$1, a.$2), _at(b.$1, b.$2), _Ink.line(3, const Color(0xCCFFF3EA)));
+    }
+
+    nail(const [(393, 146), (402, 133), (418, 124), (434, 121), (432, 129), (416, 141), (400, 150)], (404, 139), (420, 129));
+    nail(const [(396, 560), (404, 554), (424, 553), (439, 557), (441, 568), (438, 579), (422, 584), (402, 585), (395, 577)],
+        (402, 562), (402, 574));
+    // Creases at the joints, a flick of the pen each.
+    _pen(c, (277, 232), (287, 236), (292, 247), 1.6);
+    _pen(c, (272, 240), (281, 245), (285, 256), 1.3);
+    _pen(c, (370, 166), (377, 170), (380, 178), 1.2);
+    _pen(c, (343, 560), (350, 573), (345, 588), 1.5);
+    _pen(c, (352, 562), (358, 573), (354, 585), 1.3);
+    _pen(c, (190, 360), (180, 374), (172, 394), 1.7);
+    _pen(c, (222, 352), (214, 368), (208, 390), 1.5);
+    _pen(c, (297, 544), (278, 538), (262, 520), 2.2);
+    _pen(c, (168, 676), (158, 664), (154, 652), 1.8);
+    c
+      ..drawPath(_Ink.curve(upper), _Ink.line(3.6))
+      ..drawPath(_Ink.curve(lower), _Ink.line(3.6));
+    _sleeve(c);
+  }
+
+  static void _sleeve(Canvas c) {
+    c
+      ..save()
+      ..translate(-44, 804)
+      ..rotate(126.6 * pi / 180);
+    const cuff = Rect.fromLTWH(-6, -98, 66, 196);
+    c
+      ..drawRect(const Rect.fromLTWH(44, -110, 900, 220), _Ink.fill(const Color(0xFF2A3350)))
+      ..drawRect(const Rect.fromLTWH(44, -110, 900, 70), _Ink.fill(const Color(0xFF1D2439)))
+      ..drawRect(const Rect.fromLTWH(44, -110, 900, 220), _Ink.line(3.6, const Color(0xFF0E1220)))
+      ..drawRRect(RRect.fromRectAndRadius(cuff, const Radius.circular(12)), _Ink.fill(K.screen))
+      ..drawRect(const Rect.fromLTWH(-4, -94, 62, 52), _Ink.fill(const Color(0x33000000)))
+      ..drawRRect(RRect.fromRectAndRadius(cuff, const Radius.circular(12)), _Ink.line(3.6))
+      ..restore();
+  }
+
+  // The three fingers behind: their upper sides, round the tips, and back. The nearest one is the last.
+  static const _behind = [
+    [
+      (205.0, 452.0), (262.0, 428.0), (296.0, 404.0), (322.0, 392.0), (352.0, 390.0), (388.0, 400.0), (412.0, 414.0), (414.0, 428.0), //
+      (400.0, 434.0), (372.0, 426.0), (346.0, 424.0), (328.0, 436.0), (300.0, 474.0), (266.0, 500.0), (210.0, 520.0), //
+    ],
+    [
+      (205.0, 420.0), (266.0, 376.0), (306.0, 336.0), (336.0, 318.0), (366.0, 313.0), (404.0, 322.0), (438.0, 340.0), (444.0, 356.0), //
+      (428.0, 364.0), (396.0, 354.0), (366.0, 352.0), (344.0, 366.0), (314.0, 408.0), (272.0, 446.0), (210.0, 480.0), //
+    ],
+    [
+      (225.0, 390.0), (282.0, 330.0), (316.0, 276.0), (344.0, 256.0), (378.0, 251.0), (416.0, 259.0), (454.0, 278.0), (464.0, 294.0), //
+      (450.0, 306.0), (414.0, 297.0), (382.0, 297.0), (356.0, 310.0), (330.0, 350.0), (284.0, 398.0), (225.0, 450.0), //
+    ],
+  ];
+
+  void back(Canvas c) {
+    for (final l in _behind) {
+      // They follow the first one a little.
+      final p = [for (final (x, y) in l) _round(Offset(x, y), const Offset(272, 400), finger * .25)];
+      final shape = _Ink.curve(p)..close();
+      c
+        ..drawPath(shape, _Ink.fill(const Color(0xFFF0C5A7)))
+        ..save()
+        ..clipPath(shape)
+        ..drawPath(_Ink.curve(p.sublist(8)), _Ink.line(24, _Ink.dark.withValues(alpha: .85)))
+        // In the shadow of the hand.
+        ..drawPath(_Ink.curve([p.first, p.last]), _Ink.line(70, _Ink.dark.withValues(alpha: .6)))
+        ..restore()
+        ..drawPath(shape, _Ink.line(3.4));
+      _Ink.pen(c, p[3] + const Offset(4, 4), p[3] + const Offset(12, 9), p[3] + const Offset(14, 20), 1.4);
+    }
+  }
+}
+
+/// Both hands where the deck has them, before the cards or behind them.
+class _HandsPainter extends CustomPainter {
+  _HandsPainter(this.deck, {required this.front}) : super(repaint: deck._moved);
+  final _DeckState deck;
+  final bool front;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t = deck._riffle ?? Riffle.squared;
+    for (final (right, p) in [(false, deck._left), (true, deck._right)]) {
+      if (p.y > 1250) continue;
+      canvas
+        ..save()
+        ..translate(p.x, p.y)
+        ..rotate(p.turn * pi / 180)
+        ..scale(right ? -1.05 * p.size : 1.05 * p.size, 1.05 * p.size)
+        ..translate(-Hand.middle.dx, -Hand.middle.dy);
+      final hand = Hand(Riffle.finger(t, right), Riffle.thumb(t, right));
+      front ? hand.front(canvas) : hand.back(canvas);
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HandsPainter old) => old.deck != deck || old.front != front;
 }

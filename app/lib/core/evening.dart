@@ -136,6 +136,9 @@ class Evening {
 
   static const _enoughToChoose = 30, _pages = 3, _patience = Duration(seconds: 20);
 
+  /// For one title or one page of the catalogue: a site that never answers must not keep the cards going.
+  static const sitePatience = Duration(seconds: 12);
+
   /// Named by the network and not looked for yet: the next answer begins with them.
   final _named = <AiFilm>[];
   final _pool = <EveningFilm>[], _ready = <EveningFilm>[];
@@ -187,8 +190,13 @@ class Evening {
       final next = <(String, int)>[];
       Object? failed;
       for (final (path, n) in _left) {
+        if (identical(failed, SiteError.timeout)) {
+          next.add((path, n)); // the same silence: not waited for once more
+          continue;
+        }
         try {
-          final p = await _from.section(path, n, years == null ? SiteSort.trending : SiteSort.famous);
+          final p = await _from.section(path, n, years == null ? SiteSort.trending : SiteSort.famous)
+              .timeout(sitePatience, onTimeout: () => throw SiteError.timeout);
           for (final m in p.cards) {
             if (_known.add(m.url) && _fits(m)) _pool.add(EveningFilm(m));
           }
@@ -248,10 +256,14 @@ class Evening {
 
   /// Looks for the named titles, a few at a time: the site is not to be asked everything at once.
   Future<void> _search() async {
-    while (_named.isNotEmpty && _ready.length < count) {
+    var silent = false;
+    while (_named.isNotEmpty && _ready.length < count && !silent) {
       final some = _named.take(4).toList();
       _named.removeRange(0, some.length);
-      final cards = await Future.wait(some.map((f) => _from.find(f).catchError((Object _) => null)));
+      final cards = await Future.wait(some.map((f) => _from.find(f).timeout(sitePatience, onTimeout: () {
+            silent = true;
+            return null;
+          }).catchError((Object _) => null)));
       for (final (i, m) in cards.indexed) {
         if (m != null && _fits(m) && _given.add(m.url)) _ready.add(EveningFilm(m, some[i].why));
       }
