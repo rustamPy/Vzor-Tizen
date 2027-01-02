@@ -157,11 +157,12 @@ publish() {
   # One at a time, each as often as it takes: a line that stalls once lost the whole upload (1.2.0).
   for f in "${files[@]}"; do
     sum=$(shasum -a 256 "$f")
+    # Not grep -q: it leaves at the first match, gh is cut off, and pipefail called a whole file missing (1.2.4).
     for _ in 1 2 3 4 5 6; do
-      uploaded "$v" | grep -qxF "$sum" && break
+      uploaded "$v" | grep -xF "$sum" > /dev/null && break
       gh release upload "v$v" -R "$REPO" --clobber "$f" || sleep 5
     done
-    uploaded "$v" | grep -qxF "$sum" || die "did not upload: $f; v$v is still a draft, run publish again"
+    uploaded "$v" | grep -xF "$sum" > /dev/null || die "did not upload: $f; v$v is still a draft, run publish again"
     echo "uploaded: $f"
   done
   cmp <(uploaded "$v" | sort) <(shasum -a 256 "${files[@]}" | sort) || die "a file arrived broken; v$v is still a draft"
