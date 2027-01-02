@@ -27,7 +27,7 @@ class DiskStore {
   static Directory get dir => _dir!;
 
   /// What each person has of their own; the rest is one for the device.
-  static const _personal = {'library', 'history2', 'progress2', 'tombstones'};
+  static const _personal = {'library', 'history2', 'progress2', 'tombstones', 'muted', 'nights'};
   static String _path(String name) => '${(_personal.contains(name) ? People.dir() : dir).path}/$name.json';
 
   static dynamic load(String name) {
@@ -471,6 +471,9 @@ class WatchHistory extends ChangeNotifier {
       save(share: force || DateTime.now().difference(_lastShared).inMinutes >= 2);
     }
   }
+
+  /// What "continue watching" shows: a film seen to its credits is not left unfinished.
+  List<WatchEntry> get unfinished => [for (final e in entries) if (!e.episode.isMovie || e.progress <= EpisodeProgress._end) e];
 
   EpisodeProgress? of(String mediaUrl, String episodeId) => progress[key(mediaUrl, episodeId)];
 

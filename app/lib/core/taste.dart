@@ -145,6 +145,20 @@ class Taste {
         (m) => 3 * _suits(m, rare) + _rated(m) + _fresh(m, now) + (hint[m.url] ?? 0), count);
   }
 
+  /// Why [m] is among them, in plain words: what the viewer liked that is nearest to it. Empty: nothing is.
+  String why(MediaItem m) {
+    final mine = genresOf(m).toSet(), near = <({MediaItem media, Set<String> same})>[];
+    for (final l in liked.take(40)) {
+      final same = genresOf(l.media).toSet().intersection(mine);
+      if (same.isNotEmpty && l.media.url != m.url) near.add((media: l.media, same: same));
+    }
+    if (near.isEmpty) return '';
+    final most = near.map((n) => n.same.length).reduce(max);
+    final best = near.where((n) => n.same.length == most).take(2).toList();
+    final same = best.map((n) => n.same).reduce((a, b) => a.intersection(b).isEmpty ? a : a.intersection(b)).take(2);
+    return 'Похоже на ${best.map((n) => '«${n.media.title}»').join(' и ')}: тоже ${same.join(', ')}';
+  }
+
   /// Films of this year and the last, the better and the more suiting first. With no history: by rating.
   List<MediaItem> newFilms(List<MediaItem> pool, {int? year, int count = 20}) {
     final now = year ?? DateTime.now().year, rare = _rare(pool);

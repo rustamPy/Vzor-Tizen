@@ -11,6 +11,8 @@ import 'avatar.dart';
 import 'share_library.dart';
 import '../core/updater.dart';
 import 'phone_login.dart';
+import 'art.dart';
+import 'stats_screen.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -246,7 +248,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      child: Row(children: [
+      child: TapCard(
+        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const StatsScreen())),
+        builder: (context, on) => Lit(
+          on: on,
+          child: Row(children: [
         box('$movies', 'фильмов\nпросмотрено'),
         const SizedBox(width: 10),
         box('$shows', 'сериалов\nпросмотрено'),
@@ -254,7 +260,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         box('$episodes', 'серий\nпросмотрено'),
         const SizedBox(width: 10),
         box('$hours', 'часов\nпросмотра'),
-      ]),
+          ]),
+        ),
+      ),
     );
   }
 

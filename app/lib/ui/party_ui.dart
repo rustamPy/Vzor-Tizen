@@ -7,11 +7,13 @@ import 'package:share_plus/share_plus.dart';
 import '../core/diag.dart';
 import '../core/links.dart';
 import '../core/models.dart';
+import '../core/night.dart';
 import '../core/party.dart';
 import '../core/settings.dart';
 import '../core/site.dart';
 import '../core/streams.dart';
 import '../core/voice.dart';
+import 'night_screen.dart';
 import 'player.dart';
 import 'player_host.dart';
 import 'player_look.dart';
@@ -78,8 +80,14 @@ class _PartyLoaderState extends State<PartyLoader> {
     try {
       var s = widget.state;
       if (s == null) {
+        MovieNight.shared.listen();
         s = await WatchParty.shared.join(widget.code!);
-        if (s == null) throw Exception('Комната не найдена: проверь код. Тот, кто её создал, должен быть в плеере.');
+        if (WatchParty.shared.night) {
+          PlayerHost.close();
+          openNight();
+          return;
+        }
+        if (s == null) throw Exception('Комната не найдена: проверь код. Тот, кто её создал, должен быть в плеере или на киновечере.');
       }
       if (!mounted) return;
       setState(() => status = 'Открываю «${s!.title}»…');

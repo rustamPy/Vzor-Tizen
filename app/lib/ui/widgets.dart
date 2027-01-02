@@ -17,6 +17,7 @@ import '../core/site.dart';
 import 'art.dart';
 import 'detail.dart';
 import 'player_look.dart' show PlayerLook;
+import 'sample_art.dart';
 import 'theme.dart';
 import '../core/tizen.dart';
 
@@ -39,13 +40,19 @@ bool wideLayout(BuildContext context) => Orientation2.tv || MediaQuery.sizeOf(co
 /// screen was opened anew (25.12).
 class NetImage extends StatefulWidget {
   const NetImage(this.url,
-      {super.key, this.fallback = '', this.sharp = '', this.fit = BoxFit.cover, this.maxPixels, this.quality = FilterQuality.medium});
+      {super.key, this.fallback = '', this.sharp = '', this.fit = BoxFit.cover, this.maxPixels, this.quality = FilterQuality.medium, this.missing, this.loading});
   final String url;
   final String fallback;
 
   /// A sharper picture from elsewhere, tried first. [url] takes its place when it fails or is slow.
   final String sharp;
   final BoxFit fit;
+
+  /// Shown when there is no such picture, in place of the grey box.
+  final Widget? missing;
+
+  /// Shown until the picture is in, in place of the grey box.
+  final Widget? loading;
 
   /// Decoded no larger than this, whatever it is shown at.
   final int? maxPixels;
@@ -120,11 +127,11 @@ class _NetImageState extends State<NetImage> {
 
   @override
   Widget build(BuildContext context) {
-    const placeholder = ColoredBox(color: AppColors.card);
+    final placeholder = widget.loading ?? const ColoredBox(color: AppColors.card);
     final own = NetImage.usable(url) ? url : (NetImage.usable(fallback) ? fallback : '');
     final sharp = !_late && NetImage.usable(widget.sharp) ? widget.sharp : '';
     final first = own.isEmpty ? sharp : own;
-    if (first.isEmpty) return placeholder;
+    if (first.isEmpty) return widget.missing ?? placeholder;
     if (sharp.isNotEmpty && own.isNotEmpty && _settled != sharp) {
       _patience ??= Timer(const Duration(seconds: 6), () {
         if (mounted) setState(() => _late = true);
@@ -181,7 +188,7 @@ class _NetImageState extends State<NetImage> {
           }
           if (i < tries.length) return image(tries[i], (e) => next(i + 1, NetImage.again(error, 0) != null ? error : e));
           _failed(error);
-          return placeholder;
+          return widget.missing ?? placeholder;
         }
 
         return image(u, (e) => next(0, e));
@@ -191,8 +198,9 @@ class _NetImageState extends State<NetImage> {
   }
 }
 
-void openMedia(BuildContext context, MediaItem m) {
-  Navigator.of(context).push(MaterialPageRoute(builder: (_) => DetailScreen(item: m)));
+/// [play], [over]: see [DetailScreen].
+void openMedia(BuildContext context, MediaItem m, {String? play, bool over = false}) {
+  Navigator.of(context).push(MaterialPageRoute(builder: (_) => DetailScreen(item: m, play: play, over: over)));
 }
 
 class RatingBadge extends StatelessWidget {
@@ -254,15 +262,54 @@ class _WithImdbState extends State<WithImdb> {
       ListenableBuilder(listenable: Imdb.shared, builder: (_, _) => widget.builder(Imdb.shared.of(widget.item.url)));
 }
 
-/// A title's cover: IMDb's poster, and the site's own until it is known or when there is none.
-class Cover extends StatelessWidget {
-  const Cover(this.item, {super.key});
+/// A title's cover: a drawn one, then IMDb's poster. The site's own, small and not sharp, only when IMDb has
+/// none or does not answer: one picture turning into another along a whole shelf was no pleasure to look at.
+class Cover extends StatefulWidget {
+  const Cover(this.item, {super.key, this.width});
   final MediaItem item;
 
+  /// How wide IMDb's is asked for.
+  final int? width;
+  static const patience = Duration(seconds: 10);
+
   @override
-  Widget build(BuildContext context) => WithImdb(item, (_) {
-        final sharp = Imdb.shared.poster(item.url, width: Tizen.light ? 320 : 500);
-        return NetImage(item.poster, fallback: item.thumb, sharp: sharp);
+  State<Cover> createState() => _CoverState();
+}
+
+class _CoverState extends State<Cover> {
+  Timer? _patience;
+  bool _late = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _wait();
+  }
+
+  void _wait() {
+    _late = false;
+    _patience?.cancel();
+    if (!Imdb.shared.settled(widget.item.url)) _patience = Timer(Cover.patience, () => setState(() => _late = true));
+  }
+
+  @override
+  void didUpdateWidget(Cover old) {
+    super.didUpdateWidget(old);
+    if (old.item.url != widget.item.url) _wait();
+  }
+
+  @override
+  void dispose() {
+    _patience?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => WithImdb(widget.item, (_) {
+        final m = widget.item, sharp = Imdb.shared.poster(m.url, width: widget.width ?? (Tizen.light ? 320 : 500));
+        final sample = SampleArt(m.title);
+        if (sharp.isEmpty && !_late && !Imdb.shared.settled(m.url)) return sample;
+        return NetImage(m.poster, fallback: m.thumb, sharp: sharp, loading: sample, missing: sample);
       });
 }
 
@@ -299,7 +346,10 @@ class KeyNav {
 /// key does the long press. [builder] gets whether it is the one picked with the remote, to frame
 /// it; with touch nothing looks different (no frame, no ripple, as the plain tap area before).
 class TapCard extends StatefulWidget {
-  const TapCard({super.key, required this.onTap, this.onLongPress, required this.builder});
+  const TapCard({super.key, required this.onTap, this.onLongPress, required this.builder, this.first = false});
+
+  /// The remote begins here.
+  final bool first;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final Widget Function(BuildContext context, bool focused) builder;
@@ -326,6 +376,7 @@ class _TapCardState extends State<TapCard> {
       child: InkWell(
         onTap: widget.onTap,
         onLongPress: widget.onLongPress,
+        autofocus: widget.first,
         onFocusChange: (f) => setState(() => _focused = f),
         focusColor: Colors.transparent,
         hoverColor: Colors.transparent,
@@ -402,7 +453,8 @@ class StarRating extends StatelessWidget {
 }
 
 class PosterCard extends StatelessWidget {
-  const PosterCard(this.item, {super.key, this.subtitle, this.progress, this.badge, this.viewings = 0, this.onLongPress});
+  const PosterCard(this.item, {super.key, this.subtitle, this.progress, this.badge, this.viewings = 0, this.onLongPress, this.first = false});
+  final bool first;
   final MediaItem item;
   final int viewings;
   final VoidCallback? onLongPress;
@@ -412,6 +464,7 @@ class PosterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => TapCard(
+        first: first,
         onTap: () => openMedia(context, item),
         onLongPress: onLongPress,
         builder: (context, focused) => AspectRatio(
@@ -601,7 +654,10 @@ class _ShimmerState extends State<Shimmer> with SingleTickerProviderStateMixin {
 
 /// Horizontal shelf of posters.
 class PosterRow extends StatelessWidget {
-  const PosterRow({super.key, required this.items, this.loading = false, this.width});
+  const PosterRow({super.key, required this.items, this.loading = false, this.width, this.onHold});
+
+  /// A card held.
+  final void Function(MediaItem m)? onHold;
   final List<MediaItem> items;
   final bool loading;
   final double? width;
@@ -634,7 +690,7 @@ class PosterRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16),
         itemCount: items.length,
         separatorBuilder: (_, _) => const SizedBox(width: 12),
-        itemBuilder: (c, i) => SizedBox(width: width, child: PosterCard(items[i])),
+        itemBuilder: (c, i) => SizedBox(width: width, child: PosterCard(items[i], onLongPress: onHold == null ? null : () => onHold!(items[i]))),
       ),
     );
   }

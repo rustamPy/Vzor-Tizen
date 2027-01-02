@@ -1,4 +1,5 @@
 import 'detail_cache.dart';
+import 'imdb.dart';
 import 'library.dart';
 import 'models.dart';
 import 'site.dart';
@@ -7,7 +8,11 @@ import 'taste.dart';
 /// The main screen's own shelves ([Taste]) and the titles they choose from: what the screen has
 /// loaded, and a few more pages (new films, popular ones, the liked genres) read quietly behind it.
 class Suggestions {
-  List<MediaItem> forYou = [], newFilms = [], similar = [];
+  List<MediaItem> forYou = [], newFilms = [], similar = [], short = [];
+  Taste? _used;
+
+  /// Why a title is in [forYou].
+  String why(MediaItem m) => _used?.why(m) ?? '';
 
   /// The title [similar] is like.
   MediaItem? to;
@@ -55,6 +60,9 @@ class Suggestions {
     forYou = enough(t.forYou(all, similar: near));
     final had = {for (final m in forYou.take(8)) m.url};
     newFilms = enough([for (final m in t.newFilms(all, count: 28)) if (!had.contains(m.url)) m].take(20).toList());
+    // Of those whose length is known: IMDb's base has it, the sites don't.
+    short = enough([for (final m in t.forYou(all, similar: near, count: 80)) if (!m.isSeries && Imdb.shared.minutes(m.url) > 40 && Imdb.shared.minutes(m.url) < 100) m].take(20).toList());
+    _used = t;
     similar = const [];
     to = null;
     for (final l in t.liked.take(5)) {

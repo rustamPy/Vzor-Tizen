@@ -151,6 +151,13 @@ class WatchParty extends ChangeNotifier {
   void Function(PartyState s, String who)? onIdleRemote;
   void Function(String text)? onNotice;
 
+  /// Movie night rides on the room too, before there is a film: see MovieNight.
+  void Function(String event, String from, Map payload)? onNight;
+  bool _night = false;
+
+  /// The room chooses a film: [join] found it, and has no film to give.
+  bool get night => _night && state == null;
+
   /// Voice chat rides on the room: its own events, and to know who came and went.
   void Function(String event, String from, Map payload)? onSignal;
   void Function(String id)? onJoined, onLeft;
@@ -240,7 +247,18 @@ class WatchParty extends ChangeNotifier {
     return c;
   }
 
-  /// Joins and waits for the current film from someone already there; null if the room is empty.
+  /// A room with no film yet (movie night).
+  Future<String> openEmpty() async {
+    final r = Random.secure();
+    final c = List.generate(6, (_) => _alphabet[r.nextInt(_alphabet.length)]).join();
+    final opening = _open(c);
+    _night = true;
+    await opening;
+    return c;
+  }
+
+  /// Joins and waits for the current film from someone already there; null if the room is empty, or ([night])
+  /// is still choosing one.
   Future<PartyState?> join(String c) async {
     // A try still waiting (left, or tried again) ends now: its timeout used to leave the room the
     // next try had just joined, so joining took 3 to 5 tries (log 19.12 13:21).
@@ -279,7 +297,7 @@ class WatchParty extends ChangeNotifier {
     if (gen != _joinGen) throw const PartySuperseded();
     _waiting = null;
     if (s == null) {
-      leave();
+      if (!_night) leave();
       return null;
     }
     _system('Ты в комнате $c');
@@ -302,6 +320,7 @@ class WatchParty extends ChangeNotifier {
     _socket = null;
     code = null;
     state = null;
+    _night = false;
     connected = false;
     _loading = false;
     members.clear();
@@ -357,7 +376,10 @@ class WatchParty extends ChangeNotifier {
       if (ok && _waiting != null) _broadcast('hello', {'ask': true});
       notifyListeners();
     });
-    await _socket!.connect();
+    final socket = _socket!;
+    await socket.connect();
+    // Left, or in another room, before the connection was made: no clocks for this one.
+    if (!identical(socket, _socket)) return;
     // Often enough for the signal bars by each friend to be current.
     _ping = Timer.periodic(const Duration(seconds: 10), (_) => _sendPing());
     _here = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -397,6 +419,7 @@ class WatchParty extends ChangeNotifier {
       final m = members.remove(id)!;
       _shout('${m.name} пропал из комнаты: нет связи', Chime.left);
       onLeft?.call(id);
+      onNight?.call('left', id, const {});
     }
   }
 
@@ -424,6 +447,7 @@ class WatchParty extends ChangeNotifier {
       if (members.remove(from) != null) {
         _shout('$name вышел из комнаты', Chime.left);
         onLeft?.call(from);
+        onNight?.call('left', from, const {});
       }
       notifyListeners();
       return;
@@ -501,7 +525,17 @@ class WatchParty extends ChangeNotifier {
       case 'fp':
       case 'fit':
         onAlign?.call(event, from, p);
+      case 'night':
+      case 'night-in':
+      case 'night-vote':
+        if (event == 'night') {
+          _night = true;
+          final w = _waiting;
+          if (w != null && !w.isCompleted) w.complete(null);
+        }
+        onNight?.call(event, from, p);
       case 'hello':
+        if (state == null) onNight?.call('hello', from, p);
         if (p['ask'] == true && state != null && leader) _broadcast('state', state!.toJson());
       case 'state':
       case 'tick':

@@ -23,7 +23,9 @@ import 'party_ui.dart';
 import 'people_screen.dart';
 import 'player_host.dart';
 import '../core/party.dart';
+import 'night_screen.dart';
 import 'theme.dart';
+import 'trailer.dart';
 import 'widgets.dart';
 import '../main.dart' show restartForPatch;
 import '../core/build_info.dart';
@@ -373,6 +375,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: st.english,
                 onChanged: st.setEnglish,
               ),
+              if (Trailer.supported)
+                SwitchListTile(
+                  secondary: _icon(CupertinoIcons.film),
+                  title: const Text('Трейлер на фоне'),
+                  subtitle: const Text('На странице фильма, без звука и не хуже 720p',
+                      style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+                  value: st.trailer,
+                  onChanged: st.setTrailer,
+                ),
               if (!Tizen.on)
                 SwitchListTile(
                   secondary: _icon(CupertinoIcons.scissors),
@@ -426,6 +437,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         PlayerHost.expand();
                       } else if (p.active && s != null) {
                         PlayerHost.open(PartyLoader(state: s));
+                      } else if (p.night) {
+                        openNight();
                       } else {
                         joinPartyDialog(context);
                       }

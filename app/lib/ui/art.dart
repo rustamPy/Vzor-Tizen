@@ -3,7 +3,11 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
+import '../core/imdb.dart';
+import '../core/models.dart';
+import '../core/pictures.dart';
 import '../core/tizen.dart';
+import 'sample_art.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -65,7 +69,10 @@ class Progress extends StatelessWidget {
 
 /// A wide card: the still, the title set on it, and how much was watched.
 class StillCard extends StatelessWidget {
-  const StillCard({super.key, required this.art, this.fallback = '', required this.title, this.note = '', this.part, this.on = false, this.corner});
+  const StillCard({super.key, required this.art, this.fallback = '', required this.title, this.note = '', this.part, this.on = false, this.corner, this.sample = false});
+
+  /// A drawn picture until there is a real one.
+  final bool sample;
   final String art, fallback, title, note;
   final double? part;
   final bool on;
@@ -77,7 +84,8 @@ class StillCard extends StatelessWidget {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: Stack(fit: StackFit.expand, children: [
-            NetImage(art, fallback: fallback),
+            NetImage(art,
+                fallback: fallback, loading: sample ? SampleArt(title) : null, missing: sample ? SampleArt(title) : null),
             cardShade,
             Positioned(
               left: 12,
@@ -102,7 +110,10 @@ class StillCard extends StatelessWidget {
 /// A title's picture over a large area: the wide still when one is known. Otherwise only the site's
 /// upright cover: whole at the right, and its own colours (the cover at a few pixels) behind.
 class TitleArt extends StatelessWidget {
-  const TitleArt({super.key, this.wide, required this.poster, this.thumb = ''});
+  const TitleArt({super.key, this.wide, required this.poster, this.thumb = '', this.title = ''});
+
+  /// Of the drawn picture, until there is a real one.
+  final String title;
   final String? wide;
   final String poster, thumb;
 
@@ -110,9 +121,13 @@ class TitleArt extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final w = wide, h = box.maxHeight;
         // 1280 pixels across are enough under the shades, and half the memory of 1080p.
-        if (NetImage.usable(w)) return NetImage(w!, fallback: NetImage.usable(poster) ? poster : thumb, maxPixels: 1280);
-        if (box.maxWidth < h * 1.1) return NetImage(poster, fallback: thumb);
-        return Stack(fit: StackFit.expand, children: [
+        final sample = title.isEmpty ? null : SampleArt(title);
+        if (!NetImage.usable(w) && !NetImage.usable(poster) && !NetImage.usable(thumb)) return sample ?? const SizedBox();
+        final under = box.maxWidth < h * 1.1 ? NetImage(poster, fallback: thumb) : _upright(h);
+        return NetImage.usable(w) ? NetImage(w!, maxPixels: 1280, missing: under, loading: sample) : under;
+      });
+
+  Widget _upright(double h) => Stack(fit: StackFit.expand, children: [
           NetImage(poster, fallback: thumb, maxPixels: 20, quality: FilterQuality.high),
           const ColoredBox(color: Color(0x6607080C)),
           Positioned(
@@ -127,15 +142,35 @@ class TitleArt extends StatelessWidget {
             ),
           ),
         ]);
-      });
 }
 
 /// The whole screen behind a page: the picture of the title in hand. It waits for the remote to rest
 /// before it changes, so running along a shelf loads no large pictures.
 class Backdrop extends StatefulWidget {
-  const Backdrop({super.key, this.wide, required this.poster, this.thumb = '', this.dim = false});
+  const Backdrop({super.key, this.wide, required this.poster, this.thumb = '', this.dim = false, this.over, this.title = ''});
+
+  /// The title's wide picture, else IMDb's poster, else the site's small cover.
+  factory Backdrop.of(MediaItem? m, {bool dim = false, String? wide, Widget? over}) {
+    final url = m?.url ?? '', found = Imdb.shared.wide(url), poster = Imdb.shared.poster(url, width: 1000);
+    final large = wide ?? (found.isNotEmpty ? found : Pictures.known(url)?.wide);
+    // Nothing known yet: the drawn one, not the site's small cover that would be changed in a moment.
+    if (large == null && poster.isEmpty && !Imdb.shared.settled(url)) {
+      return Backdrop(poster: '', title: m?.title ?? '', dim: dim, over: over);
+    }
+    return Backdrop(
+      title: m?.title ?? '',
+      wide: large,
+      poster: poster.isNotEmpty ? poster : m?.poster ?? '',
+      thumb: poster.isNotEmpty && NetImage.usable(m?.poster) ? m!.poster : m?.thumb ?? '',
+      dim: dim,
+      over: over,
+    );
+  }
+
+  /// Moving pictures over the still one, under the shades.
+  final Widget? over;
   final String? wide;
-  final String poster, thumb;
+  final String poster, thumb, title;
   final bool dim;
 
   @override
@@ -145,18 +180,24 @@ class Backdrop extends StatefulWidget {
 class _BackdropState extends State<Backdrop> {
   late var _shown = _now;
   Timer? _wait;
-  (String?, String, String) get _now => (widget.wide, widget.poster, widget.thumb);
+
+  /// Which picture in turn: back to the one before, still fading out, must not be taken for it.
+  int _turn = 0;
+  (String?, String, String, String) get _now => (widget.wide, widget.poster, widget.thumb, widget.title);
 
   @override
   void didUpdateWidget(Backdrop old) {
     super.didUpdateWidget(old);
     _wait?.cancel();
     if (_shown == _now) return;
-    if (_shown.$2.isEmpty && _shown.$3.isEmpty) {
+    if (_shown.$2.isEmpty && _shown.$3.isEmpty && _shown.$4.isEmpty) {
       _shown = _now;
       return;
     }
-    _wait = Timer(const Duration(milliseconds: 260), () => setState(() => _shown = _now));
+    _wait = Timer(const Duration(milliseconds: 260), () => setState(() {
+          _shown = _now;
+          _turn++;
+        }));
   }
 
   @override
@@ -173,8 +214,9 @@ class _BackdropState extends State<Backdrop> {
             AnimatedSwitcher(
               duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : K.scene,
               layoutBuilder: (now, before) => Stack(fit: StackFit.expand, children: [...before, ?now]),
-              child: TitleArt(key: ValueKey(_shown), wide: _shown.$1, poster: _shown.$2, thumb: _shown.$3),
+              child: TitleArt(key: ValueKey(_turn), wide: _shown.$1, poster: _shown.$2, thumb: _shown.$3, title: _shown.$4),
             ),
+            ?widget.over,
             const DecoratedBox(
               decoration: BoxDecoration(
                 // Starts from the plain dark: the side rail goes on from it with no seam.

@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'account.dart';
 import 'diag.dart';
 import 'library.dart';
+import 'new_episodes.dart';
 import 'profile.dart';
 import 'settings.dart';
 
@@ -98,6 +99,7 @@ class People extends ChangeNotifier {
       Tombstones.load();
       WatchHistory.shared.load();
       Library.shared.load();
+      NewEpisodes.shared.forget();
       Account.shared.loadPerson();
       Profile.shared.loadPerson();
       Diag.log('app', 'person', {'at': ids.indexOf(id)});

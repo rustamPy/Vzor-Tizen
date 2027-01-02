@@ -5,22 +5,75 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/library.dart';
+import '../core/imdb.dart';
 import '../core/models.dart';
-import '../core/pictures.dart';
+import '../core/new_episodes.dart';
 import 'art.dart';
 import 'home.dart' show WatchedFace;
 import 'library_screen.dart' show forgetTitle;
+import 'stage.dart' show orange;
 import 'theme.dart';
 import 'widgets.dart';
 
+/// A way from the home screen to one of Kinolet's own pages, as a huge number on a card.
+class Door {
+  const Door(this.title, this.note, this.big, this.open);
+  final String title, note, big;
+  final VoidCallback open;
+}
+
+class DoorFace extends StatelessWidget {
+  const DoorFace(this.door, {super.key, this.on = false});
+  final Door door;
+  final bool on;
+  static const width = 232.0, height = 130.0;
+
+  @override
+  Widget build(BuildContext context) => Lit(
+        on: on,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: ColoredBox(
+            color: on ? K.slate : K.night,
+            child: Stack(fit: StackFit.expand, children: [
+              Positioned(
+                right: 10,
+                top: -6,
+                child: Text(door.big, style: K.hero.copyWith(fontSize: 88, height: 1.05, color: on ? orange : orange.withValues(alpha: .8))),
+              ),
+              Positioned(
+                left: 14,
+                right: 14,
+                bottom: 12,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(door.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: K.card.copyWith(fontSize: 21)),
+                  const SizedBox(height: 3),
+                  Text(door.note, maxLines: 1, overflow: TextOverflow.ellipsis, style: K.small),
+                ]),
+              ),
+            ]),
+          ),
+        ),
+      );
+}
+
 /// A shelf of the TV's home screen.
 class TvShelf {
-  const TvShelf(this.title, {this.items = const [], this.watched, this.onAll, this.onEnd});
+  const TvShelf(this.title, {this.items = const [], this.watched, this.onAll, this.onEnd, this.doors, this.why, this.onHold});
   final String title;
   final List<MediaItem> items;
 
   /// "Continue watching": wide cards with the place in each, instead of [items].
   final List<WatchEntry>? watched;
+
+  /// Kinolet's own pages instead of [items].
+  final List<Door>? doors;
+
+  /// Why a title is on the shelf, above its name.
+  final String Function(MediaItem m)? why;
+
+  /// OK held on a title.
+  final void Function(MediaItem m)? onHold;
 
   /// Everything of the shelf: one more card at its end.
   final VoidCallback? onAll;
@@ -28,12 +81,12 @@ class TvShelf {
   /// The remote comes near the last title and the site has more of them.
   final VoidCallback? onEnd;
 
-  int get titles => watched?.length ?? items.length;
+  int get titles => doors?.length ?? watched?.length ?? items.length;
   int get count => titles == 0 ? 0 : titles + (onAll == null ? 0 : 1);
-  MediaItem? item(int i) => i >= titles ? null : watched?[i].media ?? items[i];
+  MediaItem? item(int i) => i >= titles || doors != null ? null : watched?[i].media ?? items[i];
   bool get wide => watched != null;
-  double get card => wide ? 300 : 150;
-  double get cardHeight => wide ? card * 9 / 16 : card * 1.5;
+  double get card => doors != null ? DoorFace.width : wide ? 300 : 150;
+  double get cardHeight => doors != null ? DoorFace.height : wide ? card * 9 / 16 : card * 1.5;
   double get height => _title + cardHeight + _below;
   static const _title = 38.0, _below = 24.0, gap = 18.0;
 }
@@ -42,9 +95,12 @@ class TvShelf {
 /// page holds one focus and keeps its own row and column, so moving along a shelf redraws two cards
 /// and the focus can't get lost in a card that was recycled.
 class TvHome extends StatefulWidget {
-  const TvHome({super.key, required this.featured, required this.shelves, this.onEvening});
+  const TvHome({super.key, required this.featured, required this.shelves, this.onEvening, this.resume});
   final List<MediaItem> featured;
   final List<TvShelf> shelves;
+
+  /// What was left unfinished last: it stands first, and waits there.
+  final WatchEntry? resume;
 
   /// "What to watch": the third button under the featured title.
   final VoidCallback? onEvening;
@@ -70,20 +126,35 @@ class _TvHomeState extends State<TvHome> {
   List<TvShelf> get _shelves => widget.shelves;
   bool get _top => _row < 0;
   TvShelf? get _shelf => _top || _row >= _shelves.length ? null : _shelves[_row];
+  int get _featured => widget.featured.length + (widget.resume == null ? 0 : 1);
+
+  /// The unfinished title is the one at the top.
+  WatchEntry? get _resume => _top && _featured > 0 && _hero % _featured == 0 ? widget.resume : null;
+  MediaItem? get _featuredItem {
+    if (_featured == 0) return null;
+    final i = _hero % _featured - (widget.resume == null ? 0 : 1);
+    return i < 0 ? widget.resume!.media : widget.featured[i];
+  }
+
+  Door? get _door {
+    final s = _shelf;
+    return s?.doors == null || s!.titles == 0 ? null : s.doors![_columnOf(s).clamp(0, s.titles - 1)];
+  }
+
   int _columnOf(TvShelf s) => (_columns[s.title] ?? 0).clamp(0, s.count == 0 ? 0 : s.count - 1);
   MediaItem? get _item {
     final s = _shelf;
     // On the "all of it" card the last title stays in sight.
-    if (s != null) return s.titles == 0 ? null : s.item(_columnOf(s).clamp(0, s.titles - 1));
-    return widget.featured.isEmpty ? null : widget.featured[_hero % widget.featured.length];
+    if (s != null && s.doors == null) return s.titles == 0 ? null : s.item(_columnOf(s).clamp(0, s.titles - 1));
+    return _featuredItem;
   }
 
   @override
   void initState() {
     super.initState();
-    _row = widget.featured.isEmpty && _shelves.isNotEmpty ? 0 : -1;
+    _row = _featured == 0 && _shelves.isNotEmpty ? 0 : -1;
     _node.addListener(_focus);
-    _turn = Timer.periodic(const Duration(seconds: 9), (_) => _nextFeatured());
+    _turn = Timer.periodic(const Duration(seconds: 9), (_) => _resume == null ? _nextFeatured() : null);
   }
 
   @override
@@ -114,7 +185,7 @@ class _TvHomeState extends State<TvHome> {
   double _offset(int row) => row <= 0 ? 0 : _shelves.take(row).fold(0, (a, s) => a + s.height);
 
   void _toRow(int row) {
-    if (row < 0 && widget.featured.isEmpty) return;
+    if (row < 0 && _featured == 0) return;
     setState(() {
       _row = row;
       _shelfTitle = _shelf?.title;
@@ -126,23 +197,34 @@ class _TvHomeState extends State<TvHome> {
   }
 
   void _nextFeatured([int by = 1]) {
-    if (!mounted || !_top || widget.featured.length < 2 || !_node.hasFocus) return;
-    setState(() => _hero = (_hero + by) % widget.featured.length);
+    if (!mounted || !_top || _featured < 2 || !_node.hasFocus) return;
+    setState(() => _hero = (_hero + by) % _featured);
   }
 
   void _pick() {
     final s = _shelf;
     if (s == null) return;
     final c = _columnOf(s), x = s.item(c);
+    if (s.doors != null) return c < s.titles ? s.doors![c].open() : null;
     x == null ? s.onAll?.call() : openMedia(context, x);
   }
 
   void _forget() {
     final s = _shelf, c = s == null ? 0 : _columnOf(s);
-    if (s?.watched != null && c < s!.titles) forgetTitle(context, s.watched![c]);
+    if (s == null || c >= s.titles) return;
+    if (s.watched != null) forgetTitle(context, s.watched![c]);
+    if (s.item(c) case final x?) s.onHold?.call(x);
   }
 
   void _press(int button) {
+    if (_resume case final w?) {
+      final next = NewEpisodes.after(w)?.episode;
+      return switch (button) {
+        0 => openMedia(context, w.media, play: next ?? ''),
+        1 when next == null => openMedia(context, w.media, play: w.episode.id, over: true),
+        _ => openMedia(context, w.media),
+      };
+    }
     if (button == 2) return widget.onEvening?.call();
     final x = _item;
     if (x == null) return;
@@ -160,7 +242,7 @@ class _TvHomeState extends State<TvHome> {
     if (ok) {
       // In "continue watching" OK held takes a title out (a Samsung remote has no menu key), so
       // there it opens when let go.
-      final holds = _shelf?.watched != null;
+      final holds = _shelf?.watched != null || _shelf?.onHold != null;
       if (e is KeyDownEvent) {
         _held = false;
         if (_top) {
@@ -186,7 +268,7 @@ class _TvHomeState extends State<TvHome> {
       case LogicalKeyboardKey.arrowLeft || LogicalKeyboardKey.arrowRight:
         final by = k == LogicalKeyboardKey.arrowLeft ? -1 : 1, s = _shelf;
         if (s == null) {
-          if (_button + by case final to when to >= 0 && to < (widget.onEvening == null ? 2 : 3)) {
+          if (_button + by case final to when to >= 0 && to < (widget.onEvening == null && _resume == null ? 2 : 3)) {
             setState(() => _button = to);
           } else if (by > 0) {
             if (!again) _nextFeatured();
@@ -212,7 +294,7 @@ class _TvHomeState extends State<TvHome> {
   @override
   Widget build(BuildContext context) => PopScope(
         // Back goes up to the featured title first.
-        canPop: _top || widget.featured.isEmpty,
+        canPop: _top || _featured == 0,
         onPopInvokedWithResult: (did, _) {
           if (!did) _toRow(-1);
         },
@@ -243,7 +325,7 @@ class _TvHomeState extends State<TvHome> {
       listenable: Library.shared,
       builder: (context, _) => ClipRect(
         child: Stack(fit: StackFit.expand, children: [
-          Backdrop(wide: x == null ? null : Pictures.known(x.url)?.wide, poster: x?.poster ?? '', thumb: x?.thumb ?? '', dim: !_top),
+          ListenableBuilder(listenable: Imdb.shared, builder: (_, _) => Backdrop.of(x, dim: !_top)),
           Positioned(
             left: K.pad,
             top: _top ? 0 : 42,
@@ -254,7 +336,11 @@ class _TvHomeState extends State<TvHome> {
               // The old words leave at once: two titles over each other can't be read.
               reverseDuration: Duration.zero,
               layoutBuilder: (now, _) => now ?? const SizedBox(),
-              child: x == null ? const SizedBox() : KeyedSubtree(key: ValueKey('${x.url}$_top'), child: _words(x)),
+              child: switch ((_door, x)) {
+                (final d?, _) => KeyedSubtree(key: ValueKey(d.title), child: _doorWords(d)),
+                (_, null) => const SizedBox(),
+                (_, final x?) => KeyedSubtree(key: ValueKey('${x.url}$_top$_hero'), child: _words(x)),
+              },
             ),
           ),
           AnimatedPositioned(
@@ -296,14 +382,48 @@ class _TvHomeState extends State<TvHome> {
     );
   }
 
+  Widget _doorWords(Door d) => Column(mainAxisAlignment: MainAxisAlignment.end, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(d.title, style: K.headline.copyWith(fontSize: 62)),
+        const SizedBox(height: 10),
+        Text(d.note, style: K.body),
+      ]);
+
+  List<Widget> _resumeButtons(WatchEntry w, bool on) {
+    final next = NewEpisodes.after(w), at = Duration(seconds: w.position.round());
+    String two(int n) => '$n'.padLeft(2, '0');
+    final clock = '${at.inHours > 0 ? '${at.inHours}:${two(at.inMinutes % 60)}' : at.inMinutes}:${two(at.inSeconds % 60)}';
+    final film = w.episode.isMovie;
+    return [
+      GlassButton(next == null ? 'Продолжить с $clock' : 'Смотреть ${next.episode.split('-').last} серию',
+          icon: CupertinoIcons.play_fill, on: on && _button == 0, onTap: () => _press(0)),
+      const SizedBox(width: 12),
+      GlassButton(next != null ? 'О сериале' : film ? 'С начала' : 'Серия с начала', on: on && _button == 1, onTap: () => _press(1)),
+      const SizedBox(width: 12),
+      GlassButton(film ? 'О фильме' : 'Все серии', on: on && _button == 2, onTap: () => _press(2)),
+    ];
+  }
+
+  String _place(WatchEntry w) {
+    final next = NewEpisodes.after(w);
+    if (next != null) return '${next.fresh ? 'Вышла новая серия' : 'Дальше'}: ${NewEpisodes.words(next.episode)}';
+    final left = 'осталось ${formatMinutes((w.duration - w.position).clamp(0, double.infinity).toDouble())}';
+    return w.episode.isMovie ? left : '${NewEpisodes.words(w.episode.id)}, $left';
+  }
+
   Widget _words(MediaItem x) {
-    final listed = Library.shared.status(x.url), on = _node.hasFocus;
+    final listed = Library.shared.status(x.url), on = _node.hasFocus, resume = _resume;
+    final why = _top ? '' : _shelf?.why?.call(x) ?? '';
     return Column(mainAxisAlignment: MainAxisAlignment.end, crossAxisAlignment: CrossAxisAlignment.start, children: [
-      if (_top) ...[Text('Главное сегодня', style: K.label.copyWith(color: K.amber)), const SizedBox(height: 10)],
+      if (_top || why.isNotEmpty) ...[
+        Text(_top ? (resume == null ? 'Главное сегодня' : 'Остановились здесь') : why,
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: K.label.copyWith(color: K.amber)),
+        SizedBox(height: _top ? 10 : 6),
+      ],
       Text(x.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: K.heroFor(x.title, most: _top ? 74 : 46)),
       SizedBox(height: _top ? 14 : 10),
       WithImdb(x, (r) => MetaLine(imdb: r, words: [x.year, x.info, x.genre])),
-      if (x.summary.isNotEmpty) ...[
+      if (resume != null) ...[const SizedBox(height: 12), Text(_place(resume), style: K.label.copyWith(fontSize: 18))],
+      if (x.summary.isNotEmpty && resume == null) ...[
         SizedBox(height: _top ? 12 : 8),
         Text(x.summary, maxLines: _top ? 3 : 2, overflow: TextOverflow.ellipsis, style: K.body.copyWith(color: const Color(0xFFE2DED7))),
       ],
@@ -316,6 +436,7 @@ class _TvHomeState extends State<TvHome> {
             maxWidth: 900,
             alignment: Alignment.centerLeft,
             child: Row(children: [
+          if (resume != null) ..._resumeButtons(resume, on) else ...[
           GlassButton('Смотреть', icon: CupertinoIcons.play_fill, on: on && _button == 0, onTap: () => _press(0)),
           const SizedBox(width: 12),
           GlassButton(listed?.title ?? 'В мой список',
@@ -324,8 +445,9 @@ class _TvHomeState extends State<TvHome> {
             const SizedBox(width: 12),
             GlassButton('Что посмотреть?', icon: CupertinoIcons.sparkles, on: on && _button == 2, onTap: () => _press(2)),
           ],
+          ],
           const SizedBox(width: 24),
-          Dots(count: widget.featured.length.clamp(0, 12), at: _hero % widget.featured.length),
+          Dots(count: _featured.clamp(0, 12), at: _hero % _featured),
             ]),
           ),
         ),
@@ -381,6 +503,7 @@ class _ShelfRowState extends State<_ShelfRow> {
         ),
       );
     }
+    if (s.doors case final d?) return DoorFace(d[i], on: on);
     final w = s.watched;
     if (w == null) return PosterFace(s.items[i], on: on);
     return WatchedFace(w[i], on: on);
