@@ -2292,7 +2292,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     Pip.disarmIos();
     _closeTorrent();
     if (party.active) _sendRoomLog('плеер закрыт');
-    _save(force: true);
+    _save(force: true, closing: true);
     _volumeLog?.cancel();
     _shown.dispose();
     startTimer?.cancel();
@@ -2678,15 +2678,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  void _save({bool force = false}) {
+  void _save({bool force = false, bool closing = false}) {
     if (_casting) return;
     final pos = player.state.position.inMilliseconds / 1000;
     final dur = player.state.duration.inMilliseconds / 1000;
     if (!started || pos <= 5) return;
-    if (!AutoTest.on) WatchHistory.shared.record(widget.media, episode, pos, dur, force: force);
-    if (dur > 0 && pos / dur > 0.92 && episode.isMovie && Library.shared.status(widget.media.url) != WatchStatus.completed) {
-      Library.shared.set(widget.media, WatchStatus.completed);
+    // Read now: a closed player has neither.
+    final media = widget.media, e = episode;
+    void keep() {
+      if (!AutoTest.on) WatchHistory.shared.record(media, e, pos, dur, force: force);
+      if (dur > 0 && pos / dur > 0.92 && e.isMovie && Library.shared.status(media.url) != WatchStatus.completed) {
+        Library.shared.set(media, WatchStatus.completed);
+      }
     }
+
+    closing ? onceDrawn(keep) : keep();
   }
 
   /// The torrent stream playing now (TorrentAuto), let go when another source or episode opens.
@@ -2896,10 +2902,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }
     final resume = WatchHistory.shared.resume(widget.media.url, episode.id);
-    // A moment later: this runs while the player is being built, when the screens under it, which show the list,
-    // can't be redrawn.
     final media = widget.media;
-    if (!media.url.startsWith('file:')) scheduleMicrotask(() => Library.shared.startedWatching(media));
+    if (!media.url.startsWith('file:')) onceDrawn(() => Library.shared.startedWatching(media));
     // The saved place is in the timeline of the player it was watched with; another one gets moved.
     final last = Settings.shared.lastPlayed(widget.media.url);
     if (at == null && resume != null && last != null) _switchFrom = (last, Duration(milliseconds: (resume * 1000).round()));
