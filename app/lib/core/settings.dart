@@ -35,6 +35,9 @@ class Settings extends ChangeNotifier {
   /// Jump over the opening titles a player marks (ACDN's "skip intro" marks).
   bool skipInserts = false;
 
+  /// The English voice and subtitles first, where a video has them and no other was picked.
+  bool english = true;
+
   /// Computers: the empty bars around the picture glow with its colours (see Glow).
   bool glow = true;
 
@@ -97,6 +100,7 @@ class Settings extends ChangeNotifier {
     videoFit = VideoFit.values.where((v) => v.name == _p!.getString('settings.videoFit')).firstOrNull ?? VideoFit.safe;
     sectionSort = SiteSort.values.where((v) => v.name == _p!.getString('settings.sectionSort')).firstOrNull ?? SiteSort.date;
     skipInserts = _p!.getBool('settings.skipInserts') ?? false;
+    english = _p!.getBool('settings.english') ?? true;
     glow = _p!.getBool('settings.glow') ?? true;
     mic = _p!.getString('settings.mic') ?? '';
     noise = NoiseMode.values.where((v) => v.name == _p!.getString('settings.noise')).firstOrNull ?? NoiseMode.strong;
@@ -237,6 +241,12 @@ class Settings extends ChangeNotifier {
   void setGlow(bool v) {
     glow = v;
     _p?.setBool('settings.glow', v);
+    notifyListeners();
+  }
+
+  void setEnglish(bool v) {
+    english = v;
+    _p?.setBool('settings.english', v);
     notifyListeners();
   }
 

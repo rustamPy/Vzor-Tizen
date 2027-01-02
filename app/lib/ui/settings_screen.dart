@@ -365,6 +365,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: st.autoNext,
                 onChanged: st.setAutoNext,
               ),
+              SwitchListTile(
+                secondary: _icon(CupertinoIcons.captions_bubble_fill),
+                title: const Text('Сначала на английском'),
+                subtitle: const Text('Английские озвучка и субтитры, если они есть. Твой выбор в плеере важнее',
+                    style: TextStyle(color: AppColors.secondary, fontSize: 12)),
+                value: st.english,
+                onChanged: st.setEnglish,
+              ),
               if (!Tizen.on)
                 SwitchListTile(
                   secondary: _icon(CupertinoIcons.scissors),

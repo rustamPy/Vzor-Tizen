@@ -11,7 +11,9 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../core/build_info.dart';
 import '../core/autotest.dart';
+import '../core/detail_cache.dart';
 import '../core/diag.dart';
+import '../core/english.dart';
 import '../core/models.dart';
 import '../core/kinoton_line.dart';
 import '../core/line_meter.dart';
@@ -231,6 +233,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
   set preferredHeight(int? h) {
     _preferredHeight = h;
     Settings.shared.setQuality(h);
+  }
+
+  /// The English voice's place among [names], -1 when there is none, or another was picked for the title.
+  int _englishIn(List<String> names) => !Settings.shared.english || savedDub != null
+      ? -1
+      : English.voice(names, country: DetailCache.get(widget.media.url)?.country ?? '');
+
+  /// The dub to open: the one picked for the title ([named]), the English one, the one heard last.
+  int _dubIn(List<Dub> dubs, {required int named, required int picked, bool heard = true}) {
+    final english = named >= 0 ? -1 : _englishIn([for (final d in dubs) d.name]);
+    final last = heard ? _heardIn(dubs) : -1;
+    return (named >= 0 ? named : english >= 0 ? english : last >= 0 ? last : picked).clamp(0, dubs.length - 1);
   }
 
   int preferredDub = 0;
@@ -1184,12 +1198,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (inside.isEmpty) return const [];
     final sel = player.state.track.subtitle;
     return [
-      (label: 'Выкл', on: !inside.any((t) => t.id == sel.id), pick: () => player.setSubtitleTrack(SubtitleTrack.no())),
+      (label: 'Выкл', on: !inside.any((t) => t.id == sel.id), pick: () => _insideSubs(SubtitleTrack.no())),
       for (final (i, t) in inside.indexed)
         (
           label: [t.title, t.language].whereType<String>().where((x) => x.isNotEmpty).join(' · ').ifEmpty('Субтитры ${i + 1}'),
           on: t.id == sel.id,
-          pick: () => player.setSubtitleTrack(t),
+          pick: () => _insideSubs(t),
         ),
     ];
   }
@@ -2120,9 +2134,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final want = savedDub;
       // None chosen: the dub heard in the player before this one.
       final heard = want == null && current?.provider == Provider.collaps ? _heardDub : null;
-      if ((want == null && heard == null) || current != null && _lined(current!) || current?.provider == Provider.alloha) return;
+      if (current != null && _lined(current!) || current?.provider == Provider.alloha) return;
       final audio = _audioTracks;
       final sel = player.state.track.audio;
+      final english = _englishIn([for (final (i, t) in audio.indexed) _audioName(t, i, audio)]);
+      if (english >= 0) {
+        if (audio[english].id != sel.id) player.setAudioTrack(audio[english]);
+        return;
+      }
+      if (want == null && heard == null) return;
       for (var i = 0; i < audio.length; i++) {
         final name = _audioName(audio[i], i, audio);
         if (want != null ? name == want : _dubKey(name) == heard) {
@@ -2210,7 +2230,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         // until chosen in the settings.
         if (current?.provider == Provider.torrent) player.setSubtitleTrack(SubtitleTrack.no());
         _videoAsPicked();
-        if (_subsName != null) unawaited(_showSubs(_subsName, quiet: true));
+        _startSubs();
         Timer(const Duration(seconds: 3), () {
           if (!mounted) return;
           _tellWatching();
@@ -2748,13 +2768,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
             continue;
           }
           final named = savedDub == null || preferred != Provider.alloha ? -1 : s.dubs.indexWhere((d) => d.name == savedDub);
-          final heard = named >= 0 ? named : _heardIn(s.dubs);
-          final di = (heard >= 0 ? heard : preferredAcdnDub).clamp(0, s.dubs.length - 1);
+          final di = _dubIn(s.dubs, named: named, picked: preferredAcdnDub);
           out.add(_Option(source: s, label: 'ACDN', url: '', dub: di, height: preferredHeight));
         case Provider.collaps when s.dubs.isNotEmpty:
           // The new CCDN player: a stream per dub, asked for when it plays (HdvbClient).
           final named = savedDub == null ? -1 : s.dubs.indexWhere((d) => d.name == savedDub);
-          final di = (named >= 0 ? named : preferredCcdnDub).clamp(0, s.dubs.length - 1);
+          final di = _dubIn(s.dubs, named: named, picked: preferredCcdnDub, heard: false);
           out.add(_Option(source: s, label: 'CCDN', url: s.dubs[di].variants.first.hls, dub: di));
         case Provider.collaps:
           // Phones decode the H.264 HLS stream in hardware; the 1080p DASH one is VP9 and heavier.
@@ -2792,8 +2811,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         case Provider.kinoton || Provider.rezka:
           if (s.dubs.isEmpty) continue;
           final named = savedDub == null || preferred != s.provider ? -1 : s.dubs.indexWhere((d) => d.name == savedDub);
-          final heard = named >= 0 ? named : _heardIn(s.dubs);
-          var di = (heard >= 0 ? heard : preferredDub).clamp(0, s.dubs.length - 1);
+          var di = _dubIn(s.dubs, named: named, picked: preferredDub);
           bool refused(Dub d) => d is RezkaDub && d.refused;
           if (refused(s.dubs[di]) && !s.dubs.every(refused)) di = s.dubs.indexWhere((d) => !refused(d));
           final vs = s.dubs[di].variants;
@@ -3675,7 +3693,33 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// The subtitles picked, by name: on again after another quality, dub or episode opens.
   String? _subsName;
 
+  /// Subtitles were picked or turned off by hand: the English ones no longer come by themselves.
+  bool _subsPicked = false;
+
+  void _insideSubs(SubtitleTrack t) {
+    _subsPicked = true;
+    player.setSubtitleTrack(t);
+  }
+
+  /// At the start of a video: the subtitles picked, or the English ones.
+  void _startSubs() {
+    if (_subsPicked || !Settings.shared.english) {
+      if (_subsName != null) unawaited(_showSubs(_subsName, quiet: true));
+      return;
+    }
+    final files = _subs;
+    final i = English.subtitles([for (final x in files) x.name]);
+    if (i >= 0) {
+      unawaited(_showSubs(files[i].name, quiet: true));
+    } else if (files.isEmpty) {
+      final inside = player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
+      final k = English.subtitles([for (final t in inside) '${t.title ?? ''} · ${t.language ?? ''}']);
+      if (k >= 0) player.setSubtitleTrack(inside[k]);
+    }
+  }
+
   Future<void> _showSubs(String? name, {bool quiet = false}) async {
+    if (!quiet) _subsPicked = true;
     _subsName = name;
     final go = _openings, o = current;
     if (name == null) return player.setSubtitleTrack(SubtitleTrack.no());
@@ -3691,7 +3735,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       Diag.log('player', 'subs-failed', {'name': name, 'provider': o.provider.name, 'error': '$e'});
       if (!mounted || go != _openings || _subsName != name) return;
       _subsName = null;
-      _notice('Субтитры сейчас не загрузились');
+      if (_subsPicked) _notice('Субтитры сейчас не загрузились');
     }
   }
 
@@ -3922,14 +3966,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
             final sel = player.state.track.subtitle;
             children.add(title('СУБТИТРЫ'));
             children.add(item('Выкл', sel.id == 'no' || !subs.any((t) => t.id == sel.id), () {
-              player.setSubtitleTrack(SubtitleTrack.no());
+              _insideSubs(SubtitleTrack.no());
               refresh(() {});
             }));
             for (var i = 0; i < subs.length; i++) {
               final t = subs[i];
               final name = [t.title, t.language].whereType<String>().where((x) => x.isNotEmpty).join(' · ').ifEmpty('Субтитры ${i + 1}');
               children.add(item(name, t.id == sel.id, () {
-                player.setSubtitleTrack(t);
+                _insideSubs(t);
                 refresh(() {});
               }));
             }
