@@ -38,6 +38,9 @@ class Settings extends ChangeNotifier {
   /// The English voice and subtitles first, where a video has them and no other was picked.
   bool english = true;
 
+  /// The trailer plays behind a title's page. Not by itself on a weak TV: a browser takes much of its memory.
+  bool trailer = !Tizen.light;
+
   /// Computers: the empty bars around the picture glow with its colours (see Glow).
   bool glow = true;
 
@@ -101,6 +104,7 @@ class Settings extends ChangeNotifier {
     sectionSort = SiteSort.values.where((v) => v.name == _p!.getString('settings.sectionSort')).firstOrNull ?? SiteSort.date;
     skipInserts = _p!.getBool('settings.skipInserts') ?? false;
     english = _p!.getBool('settings.english') ?? true;
+    trailer = _p!.getBool('settings.trailer') ?? !Tizen.light;
     glow = _p!.getBool('settings.glow') ?? true;
     mic = _p!.getString('settings.mic') ?? '';
     noise = NoiseMode.values.where((v) => v.name == _p!.getString('settings.noise')).firstOrNull ?? NoiseMode.strong;
@@ -241,6 +245,12 @@ class Settings extends ChangeNotifier {
   void setGlow(bool v) {
     glow = v;
     _p?.setBool('settings.glow', v);
+    notifyListeners();
+  }
+
+  void setTrailer(bool v) {
+    trailer = v;
+    _p?.setBool('settings.trailer', v);
     notifyListeners();
   }
 

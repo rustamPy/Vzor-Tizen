@@ -2,7 +2,7 @@
 # Everything a release of Kinolet needs, on a Mac.
 #   tool/release.sh check                     every test and the analyzer
 #   tool/release.sh prepare 1.0.7             the version, its commit, the builds, the tests, the signature
-#   tool/release.sh publish 1.0.7 notes.md    main, the release with its five files, the links
+#   tool/release.sh publish 1.0.7 notes.md    main, the release with its six files, the links
 # prepare changes nothing outside this folder but the branch android-tv, where GitHub builds the Android
 # app. publish is seen by everyone.
 # The Android app is signed here: the key is only on this Mac, in $TIZEN_DEV/kinolet-android-key. Lost, it
@@ -113,6 +113,9 @@ prepare() {
   ./installer/build.sh > "$LOGS/installers.log" 2>&1 & local i=$!
   (cd app && flutter-tizen build tpk --device-profile tv --release > "$LOGS/tpk.log" 2>&1) || die "the .tpk: $LOGS/tpk.log"
   wait $i || die "the installers: $LOGS/installers.log"
+  ./tool/mac-app.sh > "$LOGS/mac.log" 2>&1 || die "the Mac app: $LOGS/mac.log"
+  plutil -extract CFBundleShortVersionString raw app/build/macos/Build/Products/Release/Kinolet.app/Contents/Info.plist | grep -qx "$v" \
+    || die "another version in the Mac app"
   echo "built"
   check
   echo "waiting for GitHub to build the Android app"
@@ -146,8 +149,8 @@ publish() {
   git fetch -q origin
   git merge-base --is-ancestor origin/main HEAD || die "origin/main has commits that are not here"
   git push -q origin HEAD:main
-  echo "main: $(git rev-parse --short HEAD). Uploading about 180 MB, it can take several minutes"
-  files=("Kinolet-TV-$v.tpk" Kinolet-android-tv.apk Kinolet-mac-apple.dmg Kinolet-mac-intel.dmg Kinolet-windows.exe)
+  echo "main: $(git rev-parse --short HEAD). Uploading about 250 MB, it can take several minutes"
+  files=("Kinolet-TV-$v.tpk" Kinolet-android-tv.apk Kinolet-mac-apple.dmg Kinolet-mac-intel.dmg Kinolet-windows.exe Kinolet-for-mac.dmg)
   cd installer/out
   if [ -z "$draft" ]; then
     gh release create "v$v" -R "$REPO" --draft --target "$sha" --title "Kinolet $v" --notes-file "$notes"
@@ -157,11 +160,12 @@ publish() {
   # One at a time, each as often as it takes: a line that stalls once lost the whole upload (1.2.0).
   for f in "${files[@]}"; do
     sum=$(shasum -a 256 "$f")
+    # Not grep -q: it leaves at the first match, gh is cut off, and pipefail called a whole file missing (1.2.4).
     for _ in 1 2 3 4 5 6; do
-      uploaded "$v" | grep -qxF "$sum" && break
+      uploaded "$v" | grep -xF "$sum" > /dev/null && break
       gh release upload "v$v" -R "$REPO" --clobber "$f" || sleep 5
     done
-    uploaded "$v" | grep -qxF "$sum" || die "did not upload: $f; v$v is still a draft, run publish again"
+    uploaded "$v" | grep -xF "$sum" > /dev/null || die "did not upload: $f; v$v is still a draft, run publish again"
     echo "uploaded: $f"
   done
   cmp <(uploaded "$v" | sort) <(shasum -a 256 "${files[@]}" | sort) || die "a file arrived broken; v$v is still a draft"

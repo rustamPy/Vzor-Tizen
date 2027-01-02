@@ -14,9 +14,14 @@ import 'package:kinolet/core/tizen.dart';
 import 'package:kinolet/core/detail_cache.dart';
 import 'package:kinolet/core/ai_search.dart';
 import 'package:kinolet/core/evening.dart';
+import 'package:kinolet/core/facts.dart';
 import 'package:kinolet/core/imdb.dart';
 import 'package:kinolet/core/models.dart';
 import 'package:kinolet/core/library.dart';
+import 'package:kinolet/core/new_episodes.dart';
+import 'package:kinolet/core/night.dart';
+import 'package:kinolet/core/party.dart';
+import 'package:kinolet/core/today.dart';
 import 'package:kinolet/core/people.dart';
 import 'package:kinolet/core/phone_login.dart';
 import 'package:kinolet/core/profile.dart';
@@ -26,9 +31,13 @@ import 'package:kinolet/core/providers/site_provider.dart';
 import 'package:kinolet/main.dart';
 import 'package:kinolet/ui/avatar.dart';
 import 'package:kinolet/ui/detail.dart';
+import 'package:kinolet/ui/episodes_screen.dart';
 import 'package:kinolet/ui/evening_screen.dart';
 import 'package:kinolet/ui/home.dart';
 import 'package:kinolet/ui/library_screen.dart';
+import 'package:kinolet/ui/night_screen.dart';
+import 'package:kinolet/ui/stats_screen.dart';
+import 'package:kinolet/ui/today_screen.dart';
 import 'package:kinolet/ui/people_screen.dart';
 import 'package:kinolet/ui/phone_login.dart';
 import 'package:kinolet/ui/player_host.dart';
@@ -295,15 +304,22 @@ void main() {
   _walk('home on a TV: the arrows, OK and Back', (t) async {
     await t.open();
     expect(find.byType(TvHome), findsOneWidget);
-    expect(find.text('Главное сегодня'), findsOneWidget);
+    // What was left unfinished stands first, and does not turn away by itself.
+    await t.settle(10000);
+    expect(find.text('Остановились здесь'), findsOneWidget);
+    expect(find.text('Продолжить с 10:00'), findsOneWidget);
     await t.shot('tv-home');
     await t.remote([right, right, right]); // past the third button, the next featured title
-    expect(find.text(_names[1]), findsWidgets);
+    expect(find.text('Главное сегодня'), findsOneWidget);
+    await t.shot('tv-home-next');
     // Down: the shelf's first card, its words above.
     await t.remote([down]);
     expect(find.text('Главное сегодня'), findsNothing);
     expect(find.text('1 из 4'), findsOneWidget);
     await t.shot('tv-continue');
+    await t.remote([down]);
+    expect(find.text('1 из 5'), findsOneWidget);
+    await t.shot('tv-club');
     // The viewer's own shelves: nothing of the list or the history on them.
     await t.remote([down]);
     await t.shot('tv-for-you');
@@ -343,7 +359,7 @@ void main() {
     Evening.source = films;
     List<String> five() => [for (final m in t.widget<Deck>(find.byType(Deck)).five!) m.url];
     await t.open();
-    await t.remote([right, right, ok]);
+    await t.remote([right, right, right, ok]);
     expect(find.byType(EveningScreen), findsOneWidget);
     await t.shot('tv-evening');
     await t.go(find.widgetWithText(ChoiceChip, 'Драма'));
@@ -411,7 +427,7 @@ void main() {
     Evening.source = _Films();
     Tizen.light = true;
     await t.open(px: const Size(1920, 1080), dpr: 2); // as Android TVs are
-    await t.remote([right, right, ok]);
+    await t.remote([right, right, right, ok]);
     await t.shot('tv-evening-weak');
     await t.remote([ok], then: 1500);
     expect(find.text('Смотри сегодня'), findsOneWidget);
@@ -440,6 +456,132 @@ void main() {
     await t.close();
   });
 
+  _walk('the club: new episodes, the calendar, the chart, the statistics', (t) async {
+    final now = DateTime.now(), m = MediaItem.fromJson(_item(1)), was = Library.shared.entries[m.url];
+    DateTime day(int n) => DateTime(now.year, now.month, now.day + n);
+    Library.shared.set(m, WatchStatus.watching);
+    WatchHistory.shared.progress['${m.url}#1-1'] = EpisodeProgress(position: 3600, duration: 3600, updated: nowRef());
+    addTearDown(() {
+      if (was != null) Library.shared.entries[m.url] = was;
+      WatchHistory.shared.progress.remove('${m.url}#1-1');
+      NewEpisodes.shared.mute(m.url, false);
+    });
+    Facts.keep(m.url, Facts.parse('tt1', {
+      'videos': [for (var i = 1; i < 6; i++) {'season': 1, 'number': i, 'released': day(i - 3).toIso8601String()}],
+    }));
+    NewFilms.shared
+      ..take([for (var i = 60; i < 80; i += 2) MediaItem.fromJson(_item(i))], day(-1))
+      ..take([for (var i = 80; i < 96; i += 2) MediaItem.fromJson(_item(i))], now);
+    Chart.shared
+      ..take([for (var i = 100; i < 120; i += 2) MediaItem.fromJson(_item(i))], day(-1))
+      ..take([for (final i in [102, 100, 104, 130, 106, 108, 112, 110, 114, 116]) MediaItem.fromJson(_item(i))], now);
+    await t.open();
+    // The episode was seen to its end: the next one is offered.
+    expect(find.text('Смотреть 2 серию'), findsOneWidget);
+    await t.shot('tv-home-next-episode');
+    await t.remote([down, down]);
+    expect(find.text('1 из 6'), findsOneWidget);
+    await t.shot('tv-club-all');
+    await t.remote([ok]);
+    expect(find.byType(EpisodesScreen), findsOneWidget);
+    expect(find.text('сегодня'), findsOneWidget);
+    await t.shot('tv-episodes');
+    await t.go(find.text('Какие сериалы отслеживать'));
+    await t.settle();
+    await t.remote([ok]);
+    expect(NewEpisodes.shared.muted, {m.url});
+    await t.shot('tv-episodes-choice');
+    await t.remote([ok]);
+    await t.back();
+    await t.back();
+    expect(find.byType(TvHome), findsOneWidget);
+    await t.remote([right, ok]);
+    expect(find.byType(TodayScreen), findsOneWidget);
+    expect(find.byType(PosterCard), findsNWidgets(8));
+    await t.shot('tv-today');
+    await t.go(find.textContaining('Вчера'));
+    await t.settle();
+    expect(find.byType(PosterCard), findsNWidgets(6));
+    await t.back();
+    await t.remote([right, ok]);
+    expect(find.byType(ChartScreen), findsOneWidget);
+    expect(find.text('новый'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('выше на')), findsOneWidget);
+    await t.shot('tv-chart');
+    await t.remote([right, ok]);
+    expect(t.widget<DetailScreen>(find.byType(DetailScreen)).item.url, _url(100));
+    await t.back();
+    await t.back();
+    await t.remote([right, right, right, ok]);
+    expect(find.byType(StatsScreen), findsOneWidget);
+    await t.shot('tv-stats');
+    await t.back();
+    expect(find.byType(TvHome), findsOneWidget);
+    await t.close();
+  });
+
+  _walk('movie night: the votes, the curtains, out of the room with Back', (t) async {
+    final n = MovieNight.shared, party = WatchParty.shared;
+    await t.open();
+    openNight();
+    await t.settle();
+    await t.shot('tv-night');
+    await t.remote([ok]);
+    expect([n.deck.length, n.host, party.active], [7, true, true]);
+    await t.shot('tv-night-alone');
+    for (final (id, name) in [('a', 'Марк'), ('b', 'Лена'), ('c', 'Тим')]) {
+      party.members[id] = PartyMember(id, name, DateTime.now().millisecondsSinceEpoch + 1);
+      n.heard('night-in', id, {});
+    }
+    void say(String id, bool yes) => n.heard('night-vote', id, {'film': n.film!.url, 'yes': yes});
+    final first = n.film!.url;
+    say('a', true);
+    await t.settle();
+    expect(find.text('готово'), findsOneWidget); // not what was said
+    await t.shot('tv-night-vote');
+    await t.remote([right, ok]);
+    expect(find.text('мимо'), findsOneWidget);
+    say('b', true);
+    say('c', false);
+    await t.settle(2600);
+    expect(n.film!.url, isNot(first));
+    // The remote is on "want" again.
+    await t.remote([ok]);
+    for (final id in ['a', 'b', 'c']) {
+      say(id, true);
+    }
+    await t.settle(5000);
+    expect(find.text('Совпало: хотят все четверо'), findsOneWidget);
+    await t.shot('tv-night-match');
+    await t.remote([right, ok]);
+    expect([n.turn, n.over], [0, false]);
+    await t.back();
+    expect([find.byType(NightScreen).evaluate().length, n.active, party.active], [0, false, false]);
+    await t.close();
+  });
+
+  _walk('the new pages on a phone', (t) async {
+    await t.open(px: const Size(1170, 2532), dpr: 3, tv: false);
+    for (final (name, page) in [
+      ('episodes', const EpisodesScreen()),
+      ('today', const TodayScreen()),
+      ('chart', const ChartScreen()),
+      ('stats', const StatsScreen()),
+      ('night', const NightScreen()),
+    ]) {
+      navKey.currentState!.push(MaterialPageRoute<void>(builder: (_) => page));
+      await t.settle();
+      await t.shot('phone-$name');
+      if (name == 'night') {
+        await t.tap(find.text('Собрать друзей'));
+        await t.settle();
+        await t.shot('phone-night-vote');
+      }
+      await t.back();
+    }
+    await t.close();
+  });
+
   _walk('HDRezka: paid titles have a star, and the menu button hides them', (t) async {
     final p = Premium.shared, was = p.look;
     p.pace = const Duration(milliseconds: 20);
@@ -457,10 +599,10 @@ void main() {
     List<TvShelf> shelves() => t.widget<TvHome>(find.byType(TvHome)).shelves;
     TvShelf latest() => shelves().firstWhere((s) => s.title == 'Новинки на сайте');
     expect(latest().items, hasLength(12));
-    expect([for (var i = 0; i < 4; i++) p.paid(url(i))], [true, false, false, true]);
     for (var i = 0; i < 6 && find.text('1 из 12').evaluate().isEmpty; i++) {
       await t.remote([down]);
     }
+    expect([for (var i = 0; i < 4; i++) p.paid(url(i))], [true, false, false, true]);
     expect(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Нужна подписка Premium'), findsWidgets);
     await t.shot('tv-premium');
     // Left to the menu, down to its last item.
@@ -672,7 +814,7 @@ void main() {
 
   _walk('a title on a TV: down the page and back up', (t) async {
     await t.open();
-    await t.remote([ok]);
+    await t.remote([right, right, ok]); // all the episodes
     expect(find.byType(DetailScreen), findsOneWidget);
     await t.shot('tv-detail');
     Rect at() => FocusManager.instance.primaryFocus!.rect;
@@ -731,7 +873,7 @@ void main() {
       expect(find.byType(HomeScreen), findsOneWidget);
       await t.shot('$name-home');
       if (tv) {
-        await t.remote([ok]);
+        await t.remote([right, right, ok]);
       } else {
         await t.tap(find.text('Смотреть').first);
         await t.settle();

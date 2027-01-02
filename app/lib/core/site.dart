@@ -157,7 +157,10 @@ class SiteClient {
         Diag.log('site', 'challenge', {'url': url});
         final v = Verification(url);
         verification.value = v;
-        final passed = await v.result;
+        // Not for ever: on a phone or a computer the check is out of sight, one that did not pass by itself
+        // never ended, and every sorted section waited for this page (the cards were shuffled endlessly).
+        final passed = await v.result.timeout(Duration(seconds: Tizen.on ? 200 : 60), onTimeout: () => null);
+        v.finish(passed);
         if (verification.value == v) verification.value = null;
         if (passed == null) throw SiteError.challenge;
         page = passed;
@@ -365,6 +368,9 @@ class SiteClient {
   final _drained = <Completer<void>>[];
   Future<void>? _sorting;
 
+  /// A page did not end in time: until then the next sorted ones do not wait for it again.
+  DateTime _hung = DateTime(0);
+
   Future<PageData> _load(String url, String key, {bool quiet = false, bool urgent = false}) async {
     final started = DateTime.now();
     // Straight or through the relay: decided before the first page (and its web views).
@@ -428,11 +434,22 @@ class SiteClient {
     final mine = Completer<void>();
     _sorting = mine.future;
     final cookies = CookieManager.instance();
+    final until = DateTime.now().add(DateTime.now().isBefore(_hung) ? Duration.zero : const Duration(seconds: 5));
+    var free = true;
     try {
       while (_running > 0) {
-        final c = Completer<void>();
+        final c = Completer<void>(), left = until.difference(DateTime.now());
         _drained.add(c);
-        await c.future;
+        free = await c.future.then((_) => true).timeout(left.isNegative ? Duration.zero : left, onTimeout: () => false);
+        if (!free) break;
+      }
+      if (!free) {
+        _sorting = null;
+        mine.complete();
+        _hung = DateTime.now().add(const Duration(seconds: 40));
+        Diag.log('site', 'not-sorted', {'path': Uri.parse(url).path, 'running': _running});
+        // A page that hangs must not hold all others: the section as it comes.
+        return await page(url);
       }
       final value = base64.encode(utf8.encode(jsonEncode({'page': 'cat1', 'sort': sort.id, 'filter': {}})));
       await cookies.setCookie(url: WebUri('$base/'), name: 'efs', value: value, path: '/');
@@ -440,11 +457,13 @@ class SiteClient {
       Diag.log('site', 'sorted', {'path': Uri.parse(url).path, 'sort': sort.id});
       return data;
     } finally {
-      try {
-        await cookies.deleteCookie(url: WebUri('$base/'), name: 'efs', path: '/');
-      } catch (_) {}
-      _sorting = null;
-      mine.complete();
+      if (free) {
+        try {
+          await cookies.deleteCookie(url: WebUri('$base/'), name: 'efs', path: '/');
+        } catch (_) {}
+        _sorting = null;
+        mine.complete();
+      }
     }
   }
 

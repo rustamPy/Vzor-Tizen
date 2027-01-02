@@ -41,6 +41,9 @@ class PlayerHost extends StatefulWidget {
   }
   static bool get active => _s?._page != null;
 
+  /// The same, told at once: what plays behind a page stops for a film.
+  static final showing = ValueNotifier(false);
+
   /// For widgets inside the player: shown as the small window.
   static bool miniOf(BuildContext c) => c.dependOnInheritedWidgetOfExactType<_Scope>()?.mini ?? false;
 
@@ -135,6 +138,7 @@ class PlayerHostState extends State<PlayerHost> {
       _nav = GlobalKey();
       _mini = false;
     });
+    PlayerHost.showing.value = true;
     _guardOn();
     _phoneMode(player: true);
   }
@@ -146,6 +150,7 @@ class PlayerHostState extends State<PlayerHost> {
       _page = null;
       _mini = false;
     });
+    PlayerHost.showing.value = false;
     _phoneMode(player: false);
   }
 

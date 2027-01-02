@@ -168,10 +168,12 @@ class Pictures {
     return [...of['background']!.take(8), ...of['poster']!.take(4)];
   }
 
+  static String? youtube(String url) => RegExp(r'youtube(?:-nocookie)?\.com/embed/([\w-]{11})').firstMatch(url)?.group(1);
+
   /// The frames YouTube took from the trailer.
   static List<Shot> trailer(List<PlayerTab> players) {
     for (final p in players) {
-      final id = RegExp(r'youtube(?:-nocookie)?\.com/embed/([\w-]{11})').firstMatch(p.url)?.group(1);
+      final id = youtube(p.url);
       if (id == null) continue;
       return [for (final n in ['1', '2', '3']) Shot('https://i.ytimg.com/vi/$id/maxres$n.jpg', 'https://i.ytimg.com/vi/$id/maxres$n.jpg')];
     }

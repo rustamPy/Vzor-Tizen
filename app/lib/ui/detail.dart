@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import '../core/aninet.dart';
 import '../core/downloads.dart';
 import '../core/torrents.dart';
+import '../core/facts.dart';
+import '../core/imdb.dart';
 import '../core/library.dart';
 import '../core/models.dart';
 import '../core/pictures.dart';
@@ -22,14 +24,20 @@ import 'pictures_strip.dart';
 import 'player.dart';
 import 'player_host.dart';
 import 'soundtrack_ui.dart';
+import 'sample_art.dart';
 import 'theme.dart';
-import 'web_player.dart';
+import 'trailer.dart';
 import 'widgets.dart';
 import '../core/tizen.dart';
 
 class DetailScreen extends StatefulWidget {
-  const DetailScreen({super.key, required this.item});
+  const DetailScreen({super.key, required this.item, this.play, this.over = false});
   final MediaItem item;
+
+  /// Plays as soon as the video is found: this episode ([Episode.id]), or '' for where it was left. [over]:
+  /// from its beginning.
+  final String? play;
+  final bool over;
 
   @override
   State<DetailScreen> createState() => _DetailScreenState();
@@ -59,6 +67,27 @@ class _DetailScreenState extends State<DetailScreen> {
     });
   }
 
+  Facts? facts;
+  final _sound = TrailerSound();
+  bool _trailerOn = false;
+
+  /// What the sites lack: the stills of the episodes and the trailer.
+  void _loadFacts() {
+    facts = Facts.known(url);
+    Facts.find(media).then((f) {
+      if (mounted && f != null) setState(() => facts = f);
+    });
+  }
+
+  /// IMDb's base first: its trailers are sharp, and may be shown. Then the one the site links.
+  Widget _trailer() => ListenableBuilder(
+      listenable: Settings.shared,
+      builder: (context, _) {
+        final ids = {...?facts?.trailers, for (final p in detail?.players ?? const <PlayerTab>[]) ?Pictures.youtube(p.url)}.toList();
+        if (!Settings.shared.trailer || !Trailer.supported || facts == null || ids.isEmpty) return const SizedBox();
+        return Trailer(ids, sound: _sound, onShown: (v) => mounted ? setState(() => _trailerOn = v) : null);
+      });
+
   StreamContent? content;
   Object? error;
   Object? streamError;
@@ -72,6 +101,7 @@ class _DetailScreenState extends State<DetailScreen> {
   void dispose() {
     _playFocus.dispose();
     _scrolled.dispose();
+    _sound.dispose();
     super.dispose();
   }
 
@@ -98,6 +128,7 @@ class _DetailScreenState extends State<DetailScreen> {
   void initState() {
     super.initState();
     _load();
+    _loadFacts();
   }
 
   Future<void> _load() async {
@@ -152,6 +183,7 @@ class _DetailScreenState extends State<DetailScreen> {
       });
       Library.shared.refresh(media, totalEpisodes: c.movie != null ? null : c.episodes.length);
       AninetImport.settle(media, c);
+      _playAsked();
     } catch (e) {
       if (mounted && run == _streamsRun) setState(() => streamError = e);
     }
@@ -159,6 +191,21 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   /// The page's age mark (0: none or not loaded yet).
+
+  bool _asked = false;
+
+  void _playAsked() {
+    final want = widget.play;
+    if (want == null || _asked) return;
+    _asked = true;
+    final e = want.isEmpty ? _resumeEpisode : content!.episodes.where((e) => e.id == want).firstOrNull;
+    if (e == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Этой серии на сайте пока нет')));
+      return;
+    }
+    if (widget.over) WatchHistory.shared.setWatched(media, [e], false);
+    _play(e);
+  }
 
   Future<void> _play(Episode e) async {
     final all = content!.episodes;
@@ -219,7 +266,15 @@ class _DetailScreenState extends State<DetailScreen> {
             ),
             flexibleSpace: FlexibleSpaceBar(
               background: Stack(fit: StackFit.expand, children: [
-                NetImage(pictures?.wide ?? media.poster, fallback: media.poster.isEmpty ? media.thumb : media.poster),
+                ListenableBuilder(
+                  listenable: Imdb.shared,
+                  builder: (_, _) {
+                    final wide = Imdb.shared.wide(url), own = Cover(media, width: 1000);
+                    final found = wide.isNotEmpty ? wide : pictures?.wide;
+                    return NetImage.usable(found) ? NetImage(found!, missing: own, loading: SampleArt(media.title)) : own;
+                  },
+                ),
+                _trailer(),
                 const DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
@@ -274,8 +329,8 @@ class _DetailScreenState extends State<DetailScreen> {
       body: Stack(fit: StackFit.expand, children: [
         // The picture stays and the page goes over it, darker once it has gone up.
         ListenableBuilder(
-          listenable: _scrolled,
-          builder: (_, _) => Backdrop(wide: pictures?.wide, poster: media.poster, thumb: media.thumb, dim: _scrolled.value),
+          listenable: Listenable.merge([_scrolled, Imdb.shared]),
+          builder: (_, _) => Backdrop.of(media, dim: _scrolled.value, over: _trailer()),
         ),
         NotificationListener<ScrollUpdateNotification>(
           onNotification: (n) {
@@ -469,7 +524,6 @@ class _DetailScreenState extends State<DetailScreen> {
                 : resume.isMovie
                     ? 'Смотреть'
                     : 'Смотреть ${resume.shortLabel}';
-    final web = d?.players.where((p) => p.source == 'trailer').toList() ?? <PlayerTab>[];
     final dl = content?.movie == null ? null : DownloadCenter.shared.item(url, content!.movie!.id);
     Widget square(Widget child, VoidCallback? onTap, {String? tooltip}) => Tooltip(
           message: tooltip ?? '',
@@ -519,20 +573,12 @@ class _DetailScreenState extends State<DetailScreen> {
           tooltip: 'Скачать',
         ),
 
-        if (web.isNotEmpty && WebPlayerScreen.supported) ...[
+        if (_trailerOn) ...[
           const SizedBox(width: 8),
-          PopupMenuButton<PlayerTab>(
-            tooltip: 'Трейлер',
-                itemBuilder: (_) => [
-              for (final p in web) PopupMenuItem(value: p, child: Text(p.source == 'trailer' ? 'Трейлер' : 'Плеер ${p.name}')),
-            ],
-            onSelected: (p) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WebPlayerScreen(tab: p))),
-            child: Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(color: K.glass, borderRadius: BorderRadius.circular(10)),
-              child: const Icon(CupertinoIcons.ellipsis),
-            ),
+          ValueListenableBuilder(
+            valueListenable: _sound,
+            builder: (_, on, _) => square(Icon(on ? CupertinoIcons.speaker_2_fill : CupertinoIcons.speaker_slash_fill), () => _sound.value = !on,
+                tooltip: on ? 'Выключить звук трейлера' : 'Включить звук трейлера'),
           ),
         ],
       ]),
@@ -644,6 +690,14 @@ class _DetailScreenState extends State<DetailScreen> {
     );
   }
 
+  /// A picture of this very episode. Some players name one and the same, the series' own, for all of them: then
+  /// the still from IMDb's base. With neither, the cover as before.
+  String _stillOf(Episode e) {
+    final own = e.poster ?? '', still = facts?.still(e.id) ?? '';
+    final shared = content!.episodes.where((x) => x.poster == e.poster).length > 1;
+    return still.isNotEmpty && (shared || !NetImage.usable(own)) ? still : own;
+  }
+
   Widget _episodeTile(Episode e) {
     final p = WatchHistory.shared.of(url, e.id);
     final watched = p?.watched ?? false;
@@ -658,7 +712,7 @@ class _DetailScreenState extends State<DetailScreen> {
         builder: (context, focused) => AspectRatio(
           aspectRatio: 16 / 9,
           child: StillCard(
-            art: e.poster ?? '',
+            art: _stillOf(e),
             fallback: media.poster,
             title: plain ? '${e.number} серия' : '${e.number}. $name',
             note: started

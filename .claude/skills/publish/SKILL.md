@@ -21,7 +21,7 @@ description: "Publish a new version of Kinolet on GitHub - version, builds, test
    ```bash
    tool/release.sh publish 1.0.7 <notes file>
    ```
-   It pushes `main`, uploads a draft, compares the checksums, opens the release, tries the five links and updates the folder open in VS Code.
+   It pushes `main`, uploads a draft, compares the checksums, opens the release, tries the six links and updates the folder open in VS Code.
 5. **Say** that it is out only after the line `published:`. Then: what is new, what was not checked.
 
 ## Never

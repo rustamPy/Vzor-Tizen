@@ -5,18 +5,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/imdb.dart';
+import '../core/facts.dart';
 import '../core/library.dart';
 import '../core/detail_cache.dart';
 import '../core/models.dart';
+import '../core/new_episodes.dart';
 import '../core/pictures.dart';
 import '../core/posters.dart';
 import '../core/premium.dart';
 import '../core/site.dart';
 import '../core/suggest.dart';
+import '../core/today.dart';
 import 'library_screen.dart';
 import 'art.dart';
+import 'episodes_screen.dart';
 import 'evening_screen.dart';
+import 'night_screen.dart';
+import 'stats_screen.dart';
 import 'theme.dart';
+import 'today_screen.dart';
 import 'tv_home.dart';
 import 'widgets.dart';
 
@@ -64,6 +71,8 @@ class _HomeScreenState extends State<HomeScreen> {
     WatchHistory.shared.addListener(_changed);
     Library.shared.addListener(_changed);
     Premium.shared.addListener(_premium);
+    NewEpisodes.shared.addListener(_premium);
+    NewFilms.shared.addListener(_premium);
     _load();
   }
 
@@ -72,6 +81,8 @@ class _HomeScreenState extends State<HomeScreen> {
     WatchHistory.shared.removeListener(_changed);
     Library.shared.removeListener(_changed);
     Premium.shared.removeListener(_premium);
+    NewEpisodes.shared.removeListener(_premium);
+    NewFilms.shared.removeListener(_premium);
     _choice?.cancel();
     _again?.cancel();
     super.dispose();
@@ -168,8 +179,15 @@ class _HomeScreenState extends State<HomeScreen> {
     unawaited(Future.delayed(const Duration(seconds: 2), () async {
       await Posters.fetch(_top, (url) => SiteClient.shared.detail(url, quiet: true));
       await _stills();
-      if (!await own.read() || !mounted) return;
-      setState(() => _choose(first: _first.isEmpty, force: true));
+      await NewEpisodes.shared.read();
+      if (await own.read() && mounted) setState(() => _choose(first: _first.isEmpty, force: true));
+      for (final read in [NewFilms.shared.read, if (!Chart.shared.fresh) Chart.shared.read]) {
+        try {
+          await read();
+        } catch (_) {
+          // Asked again when its page is opened.
+        }
+      }
     }));
   }
 
@@ -234,6 +252,46 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _go(Widget page) => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+
+  List<Door> get _doors {
+    final unseen = NewEpisodes.shared.unseen().length, now = DateTime.now();
+    final sheet = NewFilms.shared.days.firstOrNull;
+    final today = sheet != null && dayKey(sheet.$1) == dayKey(now) ? sheet.$2.length : 0;
+    return [
+      if (NewEpisodes.candidates.isNotEmpty)
+        Door('Новые серии', unseen == 0 ? 'Неделя твоих сериалов' : 'Вышли и ещё не просмотрены', unseen == 0 ? '+' : '+$unseen',
+            () => _go(const EpisodesScreen())),
+      Door('Сегодня в Kinolet', today == 0 ? 'Новые фильмы по дням' : 'Новых фильмов: $today', '${now.day}', () => _go(const TodayScreen())),
+      Door('Сейчас смотрят', 'Десять популярных', '10', () => _go(const ChartScreen())),
+      Door('Киновечер', 'Выбрать фильм с друзьями', '7', openNight),
+      Door('Что посмотреть?', 'Пять фильмов под настроение', '5', () => openEvening(context)),
+      Door('Твоё кино', 'Часы, привычки и билеты', '$_hours', () => _go(const StatsScreen())),
+    ];
+  }
+
+  int get _hours => (WatchHistory.shared.watchedSeconds() / 3600).round();
+
+  /// The title left last, when that was not long ago.
+  WatchEntry? _resume(List<WatchEntry> h) =>
+      h.isNotEmpty && nowRef() - h.first.updated < 30 * 86400 && (h.first.progress <= .92 || NewEpisodes.after(h.first) != null) ? h.first : null;
+
+  /// OK held on "for you": what to do with it, not opening it.
+  Future<void> _judge(MediaItem m) async {
+    final said = await showDialog<WatchStatus>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(m.title),
+        content: const Text('Полка учится на ответе.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, WatchStatus.dropped), child: const Text('Не моё')),
+          TextButton(autofocus: true, onPressed: () => Navigator.pop(c, WatchStatus.planned), child: const Text('Буду смотреть')),
+        ],
+      ),
+    );
+    if (said != null) Library.shared.set(m, said);
+  }
+
   void _openCategory(String title, String path) {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => SectionScreen(title: title, path: path),
@@ -249,13 +307,15 @@ class _HomeScreenState extends State<HomeScreen> {
             : ListenableBuilder(
                 listenable: Listenable.merge([WatchHistory.shared, Posters.changed]),
                 builder: (context, _) {
-                  final h = WatchHistory.shared.entries;
+                  final h = WatchHistory.shared.unfinished;
                   final own = this.own, p = Premium.shared;
                   // Nothing but paid titles on it: no shelf.
                   bool any(List<MediaItem> x) => p.shown(x).isNotEmpty || p.waiting(x);
-                  return TvHome(featured: _top, onEvening: () => openEvening(context), shelves: [
+                  return TvHome(featured: _top, resume: _resume(h), onEvening: () => openEvening(context), shelves: [
                     if (h.isNotEmpty) TvShelf('Продолжить просмотр', watched: h.take(15).toList(), onAll: _openHistory),
-                    if (any(own.forYou)) TvShelf('Для тебя', items: Premium.shared.shown(own.forYou)),
+                    TvShelf('Киноклуб', doors: _doors),
+                    if (any(own.forYou)) TvShelf('Для тебя', items: p.shown(own.forYou), why: own.why, onHold: _judge),
+                    if (any(own.short)) TvShelf('Короче 100 минут', items: p.shown(own.short), why: own.why, onHold: _judge),
                     if (any(own.newFilms)) TvShelf('Новое кино', items: Premium.shared.shown(own.newFilms)),
                     if (own.to case final m?) TvShelf('Похоже на «${m.title}»', items: Premium.shared.shown(own.similar)),
                     for (final r in [newest, ...rows])
@@ -286,7 +346,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ListenableBuilder(
             listenable: WatchHistory.shared,
             builder: (context, _) {
-              final h = WatchHistory.shared.entries;
+              final h = WatchHistory.shared.unfinished;
               if (h.isEmpty) return const SizedBox.shrink();
               return Padding(
                 padding: const EdgeInsets.only(top: 24),
@@ -307,15 +367,33 @@ class _HomeScreenState extends State<HomeScreen> {
               );
             },
           ),
+          const SizedBox(height: 24),
+          const SectionHeader('Киноклуб'),
+          SizedBox(
+            height: DoorFace.height,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              children: [
+                for (final d in _doors)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: SizedBox(width: DoorFace.width, child: TapCard(onTap: d.open, builder: (_, on) => DoorFace(d, on: on))),
+                  ),
+              ],
+            ),
+          ),
           for (final (title, items) in [
             ('Для тебя', own.forYou),
+            ('Короче 100 минут', own.short),
             ('Новое кино', own.newFilms),
             if (own.to case final m?) ('Похоже на «${m.title}»', own.similar),
           ])
             if (items.isNotEmpty) ...[
               const SizedBox(height: 24),
               SectionHeader(title),
-              PosterRow(items: items, loading: false),
+              PosterRow(items: items, loading: false, onHold: title == 'Для тебя' ? _judge : null),
             ],
           for (final r in [newest, ...rows]) ...[
             const SizedBox(height: 24),
@@ -515,17 +593,23 @@ class WatchedFace extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final left = formatMinutes((entry.duration - entry.position).clamp(0, double.infinity).toDouble());
-    final url = entry.media.url;
+    final url = entry.media.url, next = NewEpisodes.after(entry);
+    final still = Facts.known(url)?.still(next?.episode ?? entry.episode.id) ?? '';
+    // The site's own cover only where IMDb has none.
+    final own = Imdb.shared.settled(url);
     return StillCard(
       // The episode's own picture, else the title's wide one or its cover (history saved before
       // 2.9.12 may hold a "data:" placeholder as the episode's picture).
-      art: [entry.episode.poster, Pictures.known(url)?.wide, Imdb.shared.poster(url), entry.media.poster, entry.media.thumb]
+      sample: true,
+      art: [still, entry.episode.poster, Imdb.shared.wide(url), Pictures.known(url)?.wide, Imdb.shared.poster(url), if (own) ...[entry.media.poster, entry.media.thumb]]
               .firstWhere(NetImage.usable, orElse: () => '') ??
           '',
-      fallback: NetImage.usable(entry.media.poster) ? entry.media.poster : entry.media.thumb,
+      fallback: !own ? '' : NetImage.usable(entry.media.poster) ? entry.media.poster : entry.media.thumb,
       title: entry.media.title,
-      note: entry.episode.isMovie ? 'осталось $left' : '${entry.episode.shortLabel} · осталось $left',
-      part: entry.progress,
+      note: next != null
+          ? '${next.fresh ? 'Вышла новая серия' : 'Дальше'}: ${NewEpisodes.words(next.episode)}'
+          : entry.episode.isMovie ? 'осталось $left' : '${entry.episode.shortLabel} · осталось $left',
+      part: next == null ? entry.progress : null,
       on: on,
       corner: corner,
     );

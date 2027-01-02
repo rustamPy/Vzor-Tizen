@@ -13,7 +13,7 @@ List<MediaItem> _ten(int page) => [
 /// The site gives ten titles a page, which a wide screen holds without anything to scroll.
 void main() {
   // No ratings are asked for.
-  setUp(() => Imdb.shared.look = (_) async => (rating: '', poster: ''));
+  setUp(() => Imdb.shared.look = (_) async => (rating: '', poster: '', id: '', minutes: 0));
   void tv(WidgetTester t) {
     t.view
       ..physicalSize = const Size(1920, 1080)

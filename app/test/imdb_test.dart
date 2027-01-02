@@ -17,7 +17,7 @@ void main() {
       ..busy = (() => false)
       ..look = (m) async {
         asked.add(m.title);
-        return (rating: '7.4', poster: '');
+        return (rating: '7.4', poster: '', id: '', minutes: 0);
       };
   });
 
@@ -59,7 +59,7 @@ void main() {
       expect([asked.length, done], [5, true]);
       done = false;
       imdb
-        ..look = ((_) => Future.delayed(const Duration(minutes: 1), () => (rating: '8.0', poster: '')))
+        ..look = ((_) => Future.delayed(const Duration(minutes: 1), () => (rating: '8.0', poster: '', id: '', minutes: 0)))
         ..hurry([film(26)]).then((_) => done = true);
       t.elapse(const Duration(seconds: 5));
       expect(done, isTrue);
@@ -71,7 +71,7 @@ void main() {
   test('the poster comes with the rating, in the width asked for, and a rating alone does not lose it', () async {
     const link = 'https://m.media-amazon.com/images/M/MV5BNzA@._V1_.jpg';
     final url = film(41).url;
-    imdb.look = (_) async => (rating: '8.1', poster: link);
+    imdb.look = (_) async => (rating: '8.1', poster: link, id: '', minutes: 0);
     var told = 0;
     void tell() => told++;
     imdb.addListener(tell);
@@ -90,7 +90,7 @@ void main() {
       var done = false;
       imdb
         ..note(film(61).url, '7.0')
-        ..look = ((_) => Future.delayed(const Duration(seconds: 2), () => (rating: '7.0', poster: '')))
+        ..look = ((_) => Future.delayed(const Duration(seconds: 2), () => (rating: '7.0', poster: '', id: '', minutes: 0)))
         ..hurry([film(61)]).then((_) => done = true);
       t.flushMicrotasks();
       expect(done, isTrue);
@@ -101,11 +101,13 @@ void main() {
   test('ratings saved before there were posters stay, and their posters are asked for once', () async {
     final now = DateTime.now().millisecondsSinceEpoch ~/ Duration.millisecondsPerHour;
     SharedPreferences.setMockInitialValues({
-      'imdb.known': jsonEncode({'k51': ['6.6', now], 'k52': ['6.7', now, ''], 'k53': ['6.8', now, 'MV5B']}),
+      'imdb.known': jsonEncode({'k51': ['6.6', now], 'k52': ['6.7', now, '', '', 0], 'k53': ['6.8', now, 'MV5B', 'tt1', 95]}),
     });
     await imdb.load();
     expect(imdb.of(film(51).url), '6.6');
     expect(imdb.poster(film(53).url), contains('/MV5B._V1_'));
+    expect([imdb.minutes(film(53).url), imdb.wide(film(53).url), imdb.wide(film(52).url)], [95, contains('/tt1/'), '']);
+    expect([Imdb.length('116 min'), Imdb.length('1h56min'), Imdb.length('2 h'), Imdb.length('')], [116, 116, 120, 0]);
     await imdb.hurry([film(51), film(52), film(53)]);
     await imdb.hurry([film(51)]);
     expect(asked, ['Фильм 51']);
