@@ -54,7 +54,9 @@ irm https://raw.githubusercontent.com/rustamPy/KinoLet-TV/main/install.ps1 | iex
 
 Чтобы обновить приложение, открой установщик ещё раз.
 
-**Компьютер не открывает установщик?** У него нет платной подписи Apple и Microsoft.
+**Смотреть на самом Mac, без телевизора:** скачай [Kinolet для Mac](https://github.com/rustamPy/KinoLet-TV/releases/latest/download/Kinolet-for-mac.dmg) (macOS 12 и новее, Apple и Intel), перетащи **Kinolet** в папку Applications и открой. Новую версию ставь так же, поверх старой: списки и история останутся.
+
+**Компьютер не открывает установщик или Kinolet?** У них нет платной подписи Apple и Microsoft.
 - Mac: Системные настройки → «Конфиденциальность и безопасность» → «Всё равно открыть». Доступ к локальной сети разреши.
 - Windows: «Подробнее» → «Выполнить в любом случае».
 
@@ -149,7 +151,9 @@ Direct downloads: [Mac with Apple Silicon](https://github.com/rustamPy/KinoLet-T
 
 To update the application, simply launch the installer again.
 
-**Can't open the installer on your computer?** The installer does not have paid Apple or Microsoft code-signing certificates.
+**To watch on the Mac itself, without a TV:** download [Kinolet for Mac](https://github.com/rustamPy/KinoLet-TV/releases/latest/download/Kinolet-for-mac.dmg) (macOS 12 or later, Apple Silicon and Intel), drag **Kinolet** into the Applications folder and open it. Install a new version the same way, over the old one: your lists and history stay.
+
+**Can't open the installer or Kinolet on your computer?** They do not have paid Apple or Microsoft code-signing certificates.
 
 - Mac: System Settings → Privacy & Security → Open Anyway. Allow local network access when prompted.
 - Windows: More Info → Run Anyway.

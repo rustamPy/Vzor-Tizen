@@ -260,7 +260,7 @@ class _EveningScreenState extends State<EveningScreen> {
       ].where((s) => s.isNotEmpty).take(5).join('  ·  ');
 
   Widget _number(int n, double size) =>
-      Text('$n', style: K.hero.copyWith(fontSize: size, height: 1, color: HandPainter.skin), textScaler: TextScaler.noScaling);
+      Text('$n', style: K.hero.copyWith(fontSize: size, height: 1, color: Deck.orange), textScaler: TextScaler.noScaling);
 
   /// Places 2 to 5: the card itself lies above, from the deck.
   Widget _next(int n, EveningFilm f) => Semantics(
@@ -435,7 +435,7 @@ class _Count extends StatelessWidget {
             minHeight: 0,
             maxHeight: double.infinity,
             alignment: const Alignment(0, -.4),
-            child: Text('$n', textScaler: TextScaler.noScaling, style: K.hero.copyWith(fontSize: 860, height: 1, color: HandPainter.skin)),
+            child: Text('$n', textScaler: TextScaler.noScaling, style: K.hero.copyWith(fontSize: 860, height: 1, color: Deck.orange)),
           ),
         );
 }
