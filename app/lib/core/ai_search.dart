@@ -457,14 +457,20 @@ class AiSearch {
 
   static final _kinds = RegExp('фильм|сериал|аниме|мульт|комеди|драма|триллер|film|movie|series|anime|manga|манга', caseSensitive: false);
 
+  /// Wikidata turns away what calls itself a browser and is none (429), and who asks too often.
+  static DateTime _wikiRest = DateTime(0);
+
   static Future<String?> _russian(AiFilm f) async {
-    if (f.orig.isEmpty) return null;
+    if (f.orig.isEmpty || DateTime.now().isBefore(_wikiRest)) return null;
     try {
       final r = await Net.get(
           Uri.https('www.wikidata.org', '/w/api.php', {
             'action': 'wbsearchentities', 'search': f.orig, 'language': 'en', 'uselang': 'ru', 'type': 'item', 'limit': '10', 'format': 'json',
           }).toString(),
+          headers: const {'User-Agent': 'KinoletApp/2 (titles)'},
           timeout: const Duration(seconds: 8));
+      if (r.status == 429) _wikiRest = DateTime.now().add(const Duration(minutes: 5));
+      if (r.status != 200) return null;
       return russianIn(r.body, f.year);
     } catch (_) {
       return null;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -23,10 +24,12 @@ class Fake extends EveningSource {
   List<(String, String)>? named;
   final asked = <String>[], looked = <String>[], read = <String>[];
   Object? broken;
+  bool silent = false;
 
   @override
   Future<PageData> section(String path, int n, SiteSort sort) async {
     read.add('$path $n');
+    if (silent) return Completer<PageData>().future;
     return broken != null ? throw broken! : PageData(cards: n == 1 ? cards : const [], carousel: const [], next: false);
   }
 
@@ -47,6 +50,7 @@ class Fake extends EveningSource {
   @override
   Future<MediaItem?> find(AiFilm f) async {
     looked.add(f.ru);
+    if (silent) return Completer<MediaItem?>().future;
     return broken != null ? throw broken! : site[f.ru];
   }
 }
@@ -159,6 +163,15 @@ void main() {
     await expectLater(e.next(), throwsException);
     from.broken = null;
     expect(names(await e.next()), ['Лента']);
+  });
+
+  testWidgets('a site that never answers does not keep the cards going', (t) async {
+    Object? error;
+    final e = evening(Fake(named: [('А', ''), ('Б', '')])..silent = true);
+    unawaited(e.next().then((_) {}, onError: (Object x) => error = x));
+    await t.pump(Evening.sitePatience);
+    await t.pump(Evening.sitePatience);
+    expect(error, SiteError.timeout);
   });
 
   test('what a title is about: its card, then the network, never a scrap', () {
